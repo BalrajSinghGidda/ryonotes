@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ryonotes
+Comment=Notes native to the Ryoku desktop
+Exec=python3 -m ryonotes
+Icon=dev.ryoku.ryonotes
+Terminal=false
+Categories=Office;TextEditor;
+StartupWMClass=dev.ryoku.ryonotes
