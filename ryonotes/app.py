@@ -1,12 +1,12 @@
-"""Ryonotes phase 0: lithic window wearing the Ryoku palette, live recolor,
-sidebar from a local markdown vault, plain editor. See PLAN.md."""
+"""Ryonotes: lithic/Ryofiles-shaped notes window wearing the Ryoku palette."""
 import sys
 from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Adw, Gdk, Gio, Gtk
 
 from .theme import ThemeWatcher
 from .vault import LocalVault
@@ -15,99 +15,217 @@ APP_ID = "dev.ryoku.ryonotes"
 DEFAULT_VAULT = Path.home() / "Notes"
 SAMPLE = """# Welcome to Ryonotes
 
-Phase 0 proof of concept: this window is wearing your desktop's palette
-and will recolor itself when your wallpaper scheme changes.
+Phase 0 proof of concept, now in the Ryofiles shape language:
+numbered sections, ruler ticks, plus-grid, barcode footer.
 
 - Sidebar lists markdown notes from ~/Notes
-- Editor is plain for now; preview, search and autosave are phase 1
+- Colors come from the system palette and recolor live
+- Preview, search and autosave are phase 1
 - Trilium sync is phase 3
-
-Drop some .md files in ~/Notes and restart to see them here.
 """
+
+
+def hex_rgba(h: str, a: float = 1.0):
+    c = Gdk.RGBA()
+    c.parse(h)
+    c.alpha = a
+    return c
 
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Ryonotes",
-                         default_width=1040, default_height=680)
-        self.theme = ThemeWatcher()
+                         default_width=1180, default_height=740)
+        self.add_css_class("ryo-window")
         self.vault = LocalVault(DEFAULT_VAULT)
+        self.current_title = "WELCOME"
+        self.draw_areas = []
+        self.theme = ThemeWatcher(on_reload=self._queue_redraw)
 
-        split = Adw.NavigationSplitView()
-        split.set_sidebar(self._sidebar())
-        split.set_content(self._content())
-        self.set_content(split)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.append(self._topbar())
+        split = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True)
+        split.append(self._sidebar())
+        split.append(self._main())
+        root.append(split)
+        root.append(self._footer())
+        self.set_content(root)
         self._populate()
 
+    # -- chrome ---------------------------------------------------------
+    def _topbar(self):
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14,
+                      css_classes=["ryo-topbar"])
+        logo = Gtk.Box(spacing=8)
+        logo.append(Gtk.Label(label="力", css_classes=["ryo-logo-mark"]))
+        logo.append(Gtk.Label(label="RYONOTES", css_classes=["ryo-logo"]))
+        bar.append(logo)
+        spacer = Gtk.Box(hexpand=True)
+        bar.append(spacer)
+        self.path_label = Gtk.Label(label=f"🗀  {DEFAULT_VAULT}",
+                                    css_classes=["ryo-path"])
+        bar.append(self.path_label)
+        bar.append(Gtk.Box(hexpand=True))
+        for icon in ("list-add-symbolic", "view-grid-symbolic",
+                     "format-text-rich-symbolic"):
+            bar.append(Gtk.Button(icon_name=icon, css_classes=["flat"]))
+        return bar
+
+    def _section(self, num, name, kanji):
+        box = Gtk.Box(spacing=8, css_classes=["ryo-section"])
+        box.append(Gtk.Label(label="⌄", css_classes=["ryo-section-num"]))
+        box.append(Gtk.Label(label=num, css_classes=["ryo-section-num"]))
+        box.append(Gtk.Label(label=name))
+        rule = Gtk.Box(hexpand=True, valign=Gtk.Align.CENTER,
+                       css_classes=["ryo-rule"])
+        box.append(rule)
+        box.append(Gtk.Label(label=kanji, css_classes=["ryo-section-kanji"]))
+        return box
+
     def _sidebar(self):
-        page = Adw.NavigationPage(title="Notes")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box.add_css_class("ryonotes-sidebar")
-        header = Adw.HeaderBar()
-        header.set_title_widget(Gtk.Label(label="Ryonotes",
-                                          css_classes=["ryonotes-title"]))
-        new_btn = Gtk.Button(icon_name="list-add-symbolic",
-                             tooltip_text="New note (phase 1)")
-        header.pack_end(new_btn)
-        box.append(header)
-        self.search = Gtk.SearchEntry(placeholder_text="Search notes…")
-        self.search.set_margin_start(10); self.search.set_margin_end(10)
-        self.search.set_margin_top(8); self.search.set_margin_bottom(8)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                      css_classes=["ryo-sidebar"])
+        box.set_size_request(300, -1)
+        self.search = Gtk.SearchEntry(placeholder_text="Search notes   /",
+                                      css_classes=["ryo-search"])
         box.append(self.search)
+        box.append(self._section("01", "NOTES", "記"))
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.listbox.add_css_class("navigation-sidebar")
         self.listbox.connect("row-selected", self._on_row)
-        scroller = Gtk.ScrolledWindow(vexpand=True, child=self.listbox)
-        box.append(scroller)
-        page.set_child(box)
-        return page
+        box.append(self.listbox)
+        box.append(self._section("02", "RECENT", "近"))
+        box.append(Gtk.Label(label="— Modified Today", xalign=0,
+                             css_classes=["ryo-note-sub"]))
+        box.append(self._section("03", "VAULT", "蔵"))
+        self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
+                                     xalign=0, css_classes=["ryo-note-sub"])
+        box.append(self.vault_label)
+        box.append(Gtk.Box(vexpand=True))
+        foot = Gtk.Box(spacing=8)
+        foot.append(Gtk.Label(label="Notes", css_classes=["ryo-note-sub"]))
+        foot.append(Gtk.Box(hexpand=True))
+        self.count_label = Gtk.Label(label="0 · 0", css_classes=["ryo-note-sub"])
+        foot.append(self.count_label)
+        box.append(foot)
+        return box
 
-    def _content(self):
-        page = Adw.NavigationPage(title="Editor")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        header = Adw.HeaderBar()
-        self.title_label = Gtk.Label(label="Welcome", css_classes=["ryonotes-title"])
-        header.set_title_widget(self.title_label)
-        box.append(header)
+    def _main(self):
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
+                        css_classes=["ryo-frame"])
+        ruler = Gtk.DrawingArea(content_height=34)
+        ruler.set_draw_func(self._draw_ruler)
+        self.draw_areas.append(ruler)
+        frame.append(ruler)
+        overlay = Gtk.Overlay(vexpand=True)
+        grid = Gtk.DrawingArea()
+        grid.set_draw_func(self._draw_grid)
+        self.draw_areas.append(grid)
+        overlay.set_child(grid)
         self.editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                                   left_margin=28, right_margin=28,
-                                   top_margin=22, bottom_margin=22)
-        self.editor.add_css_class("ryonotes-editor")
+                                   left_margin=36, right_margin=36,
+                                   top_margin=26, bottom_margin=26,
+                                   css_classes=["ryo-editor"])
         self.editor.get_buffer().set_text(SAMPLE)
-        box.append(Gtk.ScrolledWindow(vexpand=True, child=self.editor))
-        self.status = Gtk.Label(label=f"Vault: {DEFAULT_VAULT} · phase 0",
-                                xalign=0, css_classes=["ryonotes-statusbar"])
-        box.append(self.status)
-        page.set_child(box)
-        return page
+        overlay.add_overlay(Gtk.ScrolledWindow(child=self.editor))
+        frame.append(overlay)
+        return frame
 
+    def _footer(self):
+        bar = Gtk.Box(spacing=14, css_classes=["ryo-footer"])
+        self.status = Gtk.Label(label="0 notes", xalign=0)
+        bar.append(self.status)
+        bar.append(Gtk.Box(hexpand=True))
+        bar.append(Gtk.Label(label="力と美のために",
+                             css_classes=["ryo-footer-jp"]))
+        barcode = Gtk.DrawingArea(content_width=150, content_height=22)
+        barcode.set_draw_func(self._draw_barcode)
+        self.draw_areas.append(barcode)
+        bar.append(barcode)
+        return bar
+
+    # -- drawing --------------------------------------------------------
+    def _queue_redraw(self):
+        for area in getattr(self, "draw_areas", []):
+            area.queue_draw()
+
+    def _draw_ruler(self, _area, cr, width, height):
+        p = self.theme.palette
+        c = hex_rgba(p["outline"], 0.8)
+        cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+        cr.set_line_width(1)
+        y = height - 8
+        x = 14
+        i = 0
+        while x < width - 14:
+            tick = 9 if i % 10 == 0 else 5 if i % 5 == 0 else 3
+            cr.move_to(x, y)
+            cr.line_to(x, y - tick)
+            x += 9
+            i += 1
+        cr.stroke()
+        cr.set_font_size(10)
+        cr.select_font_face("monospace")
+        t = hex_rgba(p["onSurfaceVariant"])
+        cr.set_source_rgba(t.red, t.green, t.blue, 1)
+        cr.move_to(16, 14)
+        cr.show_text(f"§ 01  {self.current_title}  一覧")
+
+    def _draw_grid(self, _area, cr, width, height):
+        p = self.theme.palette
+        c = hex_rgba(p["outline"], 0.28)
+        cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+        cr.set_line_width(1)
+        step = 120
+        for x in range(step, width, step):
+            for y in range(step, height, step):
+                cr.move_to(x - 4, y); cr.line_to(x + 4, y)
+                cr.move_to(x, y - 4); cr.line_to(x, y + 4)
+        cr.stroke()
+
+    def _draw_barcode(self, _area, cr, width, height):
+        p = self.theme.palette
+        c = hex_rgba(p["onSurfaceVariant"], 0.9)
+        cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+        x = 0
+        seed = 7
+        while x < width:
+            seed = (seed * 37 + 11) % 13
+            w = 1 + seed % 3
+            if seed % 2:
+                cr.rectangle(x, 0, w, height - 9)
+                cr.fill()
+            x += w + 1
+        cr.set_font_size(8)
+        cr.select_font_face("monospace")
+        cr.move_to(0, height - 1)
+        cr.show_text(self.current_title[:18])
+
+    # -- data -----------------------------------------------------------
     def _populate(self):
         self.notes = self.vault.notes()
-        if not self.notes:
-            row = Gtk.ListBoxRow(css_classes=["ryonotes-note-row"])
-            lbl = Gtk.Label(label="No notes yet — add .md files to ~/Notes",
-                            xalign=0, wrap=True)
-            row.set_child(lbl)
-            self.listbox.append(row)
-            return
         for note in self.notes:
-            row = Gtk.ListBoxRow(css_classes=["ryonotes-note-row"])
+            row = Gtk.ListBoxRow(css_classes=["ryo-note-row"])
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            inner.append(Gtk.Label(label=note.title, xalign=0,
-                                   css_classes=["ryonotes-title"]))
-            inner.append(Gtk.Label(label=str(note.rel), xalign=0,
-                                   css_classes=["ryonotes-subtitle"]))
+            inner.append(Gtk.Label(label=f"— {note.title}", xalign=0,
+                                   css_classes=["ryo-note-title"]))
+            inner.append(Gtk.Label(label=f"   {note.rel}", xalign=0,
+                                   css_classes=["ryo-note-sub"]))
             row.set_child(inner)
             row.note = note
             self.listbox.append(row)
+        n = len(self.notes)
+        self.count_label.set_label(f"{n} · {n}")
+        self.status.set_label(f"{n} notes · {DEFAULT_VAULT}")
 
     def _on_row(self, _box, row):
         if row is None or not hasattr(row, "note"):
             return
         note = row.note
-        self.title_label.set_label(note.title)
+        self.current_title = note.title.upper()
         self.editor.get_buffer().set_text(note.read())
-        self.status.set_label(f"{note.path} · phase 0 (read-only preview)")
+        self.path_label.set_label(f"🗀  {note.path}")
+        self._queue_redraw()
 
 
 class App(Adw.Application):

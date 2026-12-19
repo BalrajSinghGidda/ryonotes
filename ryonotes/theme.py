@@ -1,8 +1,6 @@
-"""Live palette from Ryoku's shell colors.json (~/.cache/ryoku/colors.json).
-
-The GTK4/libadwaita theme already follows matugen; this watcher covers the
-app's own lithic surfaces so they recolor with the wallpaper scheme too.
-"""
+"""Live palette from Ryoku's shell colors.json (~/.cache/ryoku/colors.json),
+rendered in the Ryofiles/lithic shape language: numbered sections, ruler
+ticks, plus-grid, chamfered plates, barcode footer."""
 import json
 from pathlib import Path
 
@@ -17,6 +15,7 @@ FALLBACK = {
     "onSurfaceVariant": "#c7c5b4", "primary": "#c5c976", "onPrimary": "#262800",
     "primaryContainer": "#3d4000", "surfaceContainer": "#181812",
     "surfaceContainerLow": "#14140e", "surfaceContainerHigh": "#23231c",
+    "surfaceContainerHighest": "#2e2e26",
     "outlineVariant": "#414136", "outline": "#8e8d7e",
 }
 
@@ -31,30 +30,55 @@ def load_palette() -> dict:
 
 def css_for(p: dict) -> bytes:
     return f"""
-    .ryonotes-sidebar {{ background: {p['surfaceContainerLow']}; }}
-    .ryonotes-editor {{ background: {p['background']}; color: {p['onSurface']};
-        font-family: monospace; font-size: 12pt; }}
-    .ryonotes-editor text {{ background: {p['background']}; }}
-    .ryonotes-note-row {{ border-radius: 10px; margin: 2px 8px; padding: 8px 10px; }}
-    .ryonotes-note-row:selected {{ background: {p['primaryContainer']};
+    .ryo-window {{ background: {p['background']}; color: {p['onSurface']}; }}
+    .ryo-topbar {{ background: {p['background']}; padding: 10px 14px;
+        border-bottom: 1px solid {p['outlineVariant']}; }}
+    .ryo-logo {{ font-family: monospace; font-weight: 700; letter-spacing: 3px; }}
+    .ryo-logo-mark {{ color: {p['primary']}; font-weight: 700; }}
+    .ryo-path {{ background: {p['surfaceContainer']}; color: {p['onSurfaceVariant']};
+        border: 1px solid {p['outlineVariant']}; border-radius: 6px;
+        padding: 6px 14px; font-family: monospace; font-size: 10pt; }}
+    .ryo-sidebar {{ background: {p['background']};
+        border-right: 1px solid {p['outlineVariant']}; padding: 12px 10px; }}
+    .ryo-search {{ background: {p['surfaceContainerLow']};
+        border: 1px solid {p['outlineVariant']}; border-radius: 6px;
+        color: {p['onSurface']}; font-family: monospace; }}
+    .ryo-section {{ font-family: monospace; font-size: 9pt; letter-spacing: 2px;
+        color: {p['onSurface']}; margin-top: 18px; }}
+    .ryo-section-num {{ color: {p['onSurfaceVariant']}; font-size: 8pt; }}
+    .ryo-section-kanji {{ color: {p['onSurfaceVariant']}; }}
+    .ryo-rule {{ background: {p['outlineVariant']}; min-height: 1px; }}
+    .ryo-note-row {{ border-radius: 4px; margin: 1px 0; padding: 6px 10px;
+        color: {p['onSurfaceVariant']}; }}
+    .ryo-note-row:hover {{ background: {p['surfaceContainerLow']}; }}
+    .ryo-note-row:selected {{ background: {p['surfaceContainerHighest']};
         color: {p['onSurface']}; }}
-    .ryonotes-title {{ font-weight: 700; }}
-    .ryonotes-subtitle {{ color: {p['onSurfaceVariant']}; font-size: 9pt; }}
-    .ryonotes-accent {{ color: {p['primary']}; }}
-    .ryonotes-statusbar {{ background: {p['surfaceContainer']};
-        color: {p['onSurfaceVariant']}; padding: 4px 12px; font-size: 9pt;
-        border-top: 1px solid {p['outlineVariant']}; }}
+    .ryo-note-title {{ font-size: 10.5pt; }}
+    .ryo-note-sub {{ font-family: monospace; font-size: 8pt;
+        color: {p['outline']}; }}
+    .ryo-frame {{ border: 1px solid {p['outlineVariant']}; border-radius: 8px;
+        margin: 10px; background: {p['background']}; }}
+    .ryo-editor {{ background: transparent; color: {p['onSurface']};
+        font-family: monospace; font-size: 11.5pt; }}
+    .ryo-editor text {{ background: transparent; }}
+    .ryo-footer {{ border-top: 1px solid {p['outlineVariant']};
+        padding: 6px 14px; font-family: monospace; font-size: 8.5pt;
+        color: {p['onSurfaceVariant']}; }}
+    .ryo-footer-jp {{ letter-spacing: 2px; }}
+    .ryo-accent {{ color: {p['primary']}; }}
     """.encode()
 
 
 class ThemeWatcher:
     """Reloads app CSS whenever colors.json changes (wallpaper scheme)."""
 
-    def __init__(self):
+    def __init__(self, on_reload=None):
+        self.on_reload = on_reload
         self.provider = Gtk.CssProvider()
+        from gi.repository import Gdk
         Gtk.StyleContext.add_provider_for_display(
-            __import__("gi.repository.Gdk", fromlist=["Gdk"]).Display.get_default(),
-            self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            Gdk.Display.get_default(), self.provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.reload()
         self._monitor = None
         if COLORS_JSON.parent.exists():
@@ -65,7 +89,8 @@ class ThemeWatcher:
     def reload(self):
         self.palette = load_palette()
         self.provider.load_from_data(css_for(self.palette))
+        if self.on_reload:
+            self.on_reload()
 
     def _on_changed(self, *_args):
-        # matugen writes atomically-ish; small delay avoids partial reads.
         GLib.timeout_add(150, lambda: (self.reload(), False)[1])
