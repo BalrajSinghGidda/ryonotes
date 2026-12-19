@@ -169,7 +169,7 @@ class Window(Adw.ApplicationWindow):
         t = hex_rgba(p["onSurfaceVariant"])
         cr.set_source_rgba(t.red, t.green, t.blue, 1)
         cr.move_to(16, 14)
-        cr.show_text(f"§ 01  {self.current_title}  一覧")
+        cr.show_text(f"§ 01  {self.current_title}")
 
     def _draw_grid(self, _area, cr, width, height):
         p = self.theme.palette
