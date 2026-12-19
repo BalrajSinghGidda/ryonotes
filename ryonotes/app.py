@@ -35,7 +35,7 @@ def hex_rgba(h: str, a: float = 1.0):
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Ryonotes",
-                         default_width=1180, default_height=740)
+                         default_width=1280, default_height=800)
         self.add_css_class("ryo-window")
         self.vault = LocalVault(DEFAULT_VAULT)
         self.current_title = "WELCOME"
@@ -85,7 +85,7 @@ class Window(Adw.ApplicationWindow):
     def _sidebar(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                       css_classes=["ryo-sidebar"])
-        box.set_size_request(300, -1)
+        box.set_size_request(218, -1)
         self.search = Gtk.SearchEntry(placeholder_text="Search notes   /",
                                       css_classes=["ryo-search"])
         box.append(self.search)
@@ -123,8 +123,8 @@ class Window(Adw.ApplicationWindow):
         self.draw_areas.append(grid)
         overlay.set_child(grid)
         self.editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                                   left_margin=36, right_margin=36,
-                                   top_margin=26, bottom_margin=26,
+                                   left_margin=44, right_margin=44,
+                                   top_margin=28, bottom_margin=28,
                                    css_classes=["ryo-editor"])
         self.editor.get_buffer().set_text(SAMPLE)
         overlay.add_overlay(Gtk.ScrolledWindow(child=self.editor))
