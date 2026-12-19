@@ -1,14 +1,16 @@
 """Ryonotes: lithic/Ryofiles-shaped notes window wearing the Ryoku palette."""
 import sys
+import time
 from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Adw, Gdk, Gio, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .theme import ThemeWatcher
+from .preview import render as render_preview
 from .vault import LocalVault
 
 APP_ID = "dev.ryoku.ryonotes"
@@ -39,6 +41,10 @@ class Window(Adw.ApplicationWindow):
         self.add_css_class("ryo-window")
         self.vault = LocalVault(DEFAULT_VAULT)
         self.current_title = "WELCOME"
+        self.current_note = None
+        self.loading = False
+        self.save_timer = None
+        self.view_mode = "edit"  # edit | split | preview
         self.draw_areas = []
         self.theme = ThemeWatcher(on_reload=self._queue_redraw)
 
@@ -71,9 +77,19 @@ class Window(Adw.ApplicationWindow):
                                     css_classes=["ryo-path"])
         bar.append(self.path_label)
         bar.append(Gtk.Box(hexpand=True))
-        for icon in ("list-add-symbolic", "view-grid-symbolic",
-                     "format-text-rich-symbolic"):
-            bar.append(Gtk.Button(icon_name=icon, css_classes=["flat"]))
+        new_btn = Gtk.Button(icon_name="list-add-symbolic", css_classes=["flat"],
+                             tooltip_text="New note (Ctrl+N)")
+        new_btn.connect("clicked", lambda *_: self.new_note())
+        bar.append(new_btn)
+        self.view_btn = Gtk.Button(icon_name="view-dual-symbolic",
+                                   css_classes=["flat"],
+                                   tooltip_text="Edit / split / preview (Ctrl+E)")
+        self.view_btn.connect("clicked", lambda *_: self.cycle_view())
+        bar.append(self.view_btn)
+        del_btn = Gtk.Button(icon_name="user-trash-symbolic", css_classes=["flat"],
+                             tooltip_text="Move note to trash (Ctrl+Delete)")
+        del_btn.connect("clicked", lambda *_: self.delete_note())
+        bar.append(del_btn)
         return bar
 
     def _section(self, num, name, kanji):
@@ -93,6 +109,7 @@ class Window(Adw.ApplicationWindow):
         box.set_size_request(218, -1)
         self.search = Gtk.SearchEntry(placeholder_text="Search notes   /",
                                       css_classes=["ryo-search"])
+        self.search.connect("search-changed", lambda *_: self._populate())
         box.append(self.search)
         box.append(self._section("01", "NOTES", "記"))
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -100,8 +117,8 @@ class Window(Adw.ApplicationWindow):
         self.listbox.connect("row-selected", self._on_row)
         box.append(self.listbox)
         box.append(self._section("02", "RECENT", "近"))
-        box.append(Gtk.Label(label="— Modified Today", xalign=0,
-                             css_classes=["ryo-note-sub"]))
+        self.recent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.append(self.recent_box)
         box.append(self._section("03", "VAULT", "蔵"))
         self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
                                      xalign=0, css_classes=["ryo-note-sub"])
@@ -132,7 +149,19 @@ class Window(Adw.ApplicationWindow):
                                    top_margin=28, bottom_margin=28,
                                    css_classes=["ryo-editor"])
         self.editor.get_buffer().set_text(SAMPLE)
-        overlay.add_overlay(Gtk.ScrolledWindow(child=self.editor))
+        self.editor.get_buffer().connect("changed", self._on_edit)
+        self.preview = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                                    editable=False, cursor_visible=False,
+                                    left_margin=44, right_margin=44,
+                                    top_margin=28, bottom_margin=28,
+                                    css_classes=["ryo-editor"])
+        self.edit_scroll = Gtk.ScrolledWindow(child=self.editor, hexpand=True)
+        self.preview_scroll = Gtk.ScrolledWindow(child=self.preview, hexpand=True)
+        self.preview_scroll.set_visible(False)
+        panes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        panes.append(self.edit_scroll)
+        panes.append(self.preview_scroll)
+        overlay.add_overlay(panes)
         frame.append(overlay)
         return frame
 
@@ -207,8 +236,11 @@ class Window(Adw.ApplicationWindow):
         cr.show_text(self.current_title[:18])
 
     # -- data -----------------------------------------------------------
-    def _populate(self):
-        self.notes = self.vault.notes()
+    def _populate(self, select=None):
+        while (row := self.listbox.get_row_at_index(0)) is not None:
+            self.listbox.remove(row)
+        query = self.search.get_text() if hasattr(self, "search") else ""
+        self.notes = self.vault.search(query)
         for note in self.notes:
             row = Gtk.ListBoxRow(css_classes=["ryo-note-row"])
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -219,17 +251,101 @@ class Window(Adw.ApplicationWindow):
             row.set_child(inner)
             row.note = note
             self.listbox.append(row)
-        n = len(self.notes)
-        self.count_label.set_label(f"{n} · {n}")
-        self.status.set_label(f"{n} notes · {DEFAULT_VAULT}")
+            if select is not None and note.path == select:
+                self.listbox.select_row(row)
+        while (child := self.recent_box.get_first_child()) is not None:
+            self.recent_box.remove(child)
+        for note in self.vault.recent():
+            btn = Gtk.Button(label=f"— {note.title}", css_classes=["flat"],
+                             halign=Gtk.Align.START)
+            btn.connect("clicked", lambda _b, n=note: self.open_note(n))
+            self.recent_box.append(btn)
+        total = len(self.vault.notes())
+        self.count_label.set_label(f"{len(self.notes)} · {total}")
+        if self.current_note is None:
+            self.status.set_label(f"{total} notes · {DEFAULT_VAULT} · Ctrl+N new")
 
     def _on_row(self, _box, row):
-        if row is None or not hasattr(row, "note"):
-            return
-        note = row.note
+        if row is not None and hasattr(row, "note"):
+            self.open_note(row.note)
+
+    def open_note(self, note):
+        self.flush_save()
+        self.current_note = note
         self.current_title = note.title.upper()
+        self.loading = True
         self.editor.get_buffer().set_text(note.read())
+        self.loading = False
         self.path_label.set_label(f"🗀  {note.path}")
+        self._update_status("opened")
+        self.refresh_preview()
+        self._queue_redraw()
+
+    def _on_edit(self, _buf):
+        if self.loading:
+            return
+        self.refresh_preview()
+        if self.current_note is None:
+            return
+        self._update_status("editing…")
+        if self.save_timer:
+            GLib.source_remove(self.save_timer)
+        self.save_timer = GLib.timeout_add(700, self._autosave)
+
+    def _autosave(self):
+        self.save_timer = None
+        self.flush_save()
+        return False
+
+    def flush_save(self):
+        if self.current_note is None:
+            return
+        buf = self.editor.get_buffer()
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        if text != self.current_note.read():
+            self.current_note.write(text)
+            self._update_status("saved " + time.strftime("%H:%M:%S"))
+
+    def _update_status(self, state):
+        buf = self.editor.get_buffer()
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        words = len(text.split())
+        name = self.current_note.rel if self.current_note else "welcome"
+        self.status.set_label(f"{name} · {words} words · {state}")
+
+    def refresh_preview(self):
+        if self.view_mode == "edit":
+            return
+        buf = self.editor.get_buffer()
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        render_preview(self.preview.get_buffer(), text, self.theme.palette)
+
+    def cycle_view(self):
+        self.view_mode = {"edit": "split", "split": "preview",
+                          "preview": "edit"}[self.view_mode]
+        self.edit_scroll.set_visible(self.view_mode != "preview")
+        self.preview_scroll.set_visible(self.view_mode != "edit")
+        self.refresh_preview()
+        self._update_status(f"view: {self.view_mode}")
+
+    def new_note(self):
+        self.flush_save()
+        note = self.vault.create("Untitled")
+        self._populate(select=note.path)
+        self.open_note(note)
+        self.editor.grab_focus()
+
+    def delete_note(self):
+        if self.current_note is None:
+            return
+        self.vault.trash(self.current_note)
+        self.current_note = None
+        self.current_title = "WELCOME"
+        self.loading = True
+        self.editor.get_buffer().set_text(SAMPLE)
+        self.loading = False
+        self.path_label.set_label(f"🗀  {DEFAULT_VAULT}")
+        self._populate()
         self._queue_redraw()
 
 
@@ -241,6 +357,14 @@ class App(Adw.Application):
     def do_activate(self):
         win = self.props.active_window or Window(self)
         win.present()
+        for accel, fn in (("<Control>n", win.new_note),
+                          ("<Control>e", win.cycle_view),
+                          ("<Control>Delete", win.delete_note),
+                          ("<Control>s", win.flush_save)):
+            action = Gio.SimpleAction.new(accel, None)
+            action.connect("activate", lambda *_a, f=fn: f())
+            self.add_action(action)
+            self.set_accels_for_action(f"app.{accel}", [accel])
 
 
 def main():
