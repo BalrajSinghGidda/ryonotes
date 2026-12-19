@@ -256,7 +256,7 @@ class Window(Adw.ApplicationWindow):
         while (child := self.recent_box.get_first_child()) is not None:
             self.recent_box.remove(child)
         for note in self.vault.recent():
-            btn = Gtk.Button(label=f"— {note.title}", css_classes=["flat"],
+            btn = Gtk.Button(label=f"— {note.title}", css_classes=["flat", "ryo-recent"],
                              halign=Gtk.Align.START)
             btn.connect("clicked", lambda _b, n=note: self.open_note(n))
             self.recent_box.append(btn)

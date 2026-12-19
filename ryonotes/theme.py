@@ -65,6 +65,8 @@ def css_for(p: dict) -> bytes:
         padding: 6px 14px; font-family: monospace; font-size: 8.5pt;
         color: {p['onSurfaceVariant']}; }}
     .ryo-footer-jp {{ letter-spacing: 2px; }}
+    .ryo-recent {{ font-weight: 400; font-size: 10pt; padding: 2px 10px;
+        color: {p['onSurfaceVariant']}; }}
     .ryo-accent {{ color: {p['primary']}; }}
     """.encode()
 
