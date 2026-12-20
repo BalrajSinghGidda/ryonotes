@@ -90,7 +90,7 @@ def _find(self, name: str):
 
 
 def _open_or_create(self, name: str) -> Note:
-    return self._find(name) or self.create(name.strip().title())
+    return self.find(name) or self.create(name.strip().title())
 
 
 def _backlinks(self, note: Note) -> list[Note]:
