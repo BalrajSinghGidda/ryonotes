@@ -50,6 +50,7 @@ class Window(Adw.ApplicationWindow):
         self.save_timer = None
         self._collapsed_folders = set()
         self.mode = "local"
+        self._trilium_selected = None  # (noteId, title)
         self.view_mode = "edit"  # edit | split | preview
         self.draw_areas = []
         self.theme = ThemeWatcher(on_reload=self._queue_redraw)
@@ -90,12 +91,12 @@ class Window(Adw.ApplicationWindow):
         bar.append(Gtk.Box(hexpand=True))
         new_btn = Gtk.Button(icon_name="list-add-symbolic", css_classes=["flat"],
                              tooltip_text="New note (Ctrl+N)")
-        new_btn.connect("clicked", lambda *_: self.new_note())
+        new_btn.connect("clicked", lambda *_: self._new_note_dispatch())
         bar.append(new_btn)
         folder_btn = Gtk.Button(icon_name="folder-new-symbolic",
                                 css_classes=["flat"],
                                 tooltip_text="New folder here (Ctrl+Shift+N)")
-        folder_btn.connect("clicked", lambda *_: self.new_folder())
+        folder_btn.connect("clicked", lambda *_: self._new_folder_dispatch())
         bar.append(folder_btn)
         self.view_btn = Gtk.Button(icon_name="view-dual-symbolic",
                                    css_classes=["flat"],
@@ -473,6 +474,7 @@ class Window(Adw.ApplicationWindow):
         self.save_timer = None
         self._collapsed_folders = set()
         self.mode = "local"
+        self._trilium_selected = None  # (noteId, title)
         self.flush_save()
         return False
 
@@ -648,7 +650,7 @@ class Window(Adw.ApplicationWindow):
         title = Gtk.Button(label=f"— {meta.get('title', 'untitled')}",
                            css_classes=["ryo-link-btn"])
         title.set_halign(Gtk.Align.START)
-        title.connect("clicked", lambda *_a, k=meta: self._trilium_pull(k))
+        title.connect("clicked", lambda *_a, k=meta: self._trilium_select_pull(k))
         head.append(toggle)
         head.append(title)
         row.append(head)
@@ -685,6 +687,66 @@ class Window(Adw.ApplicationWindow):
             threading.Thread(target=work, daemon=True).start()
         toggle.connect("clicked", on_toggle)
         parent_box.append(row)
+
+    def _trilium_select_pull(self, meta):
+        self._trilium_selected = (meta["noteId"], meta.get("title", ""))
+        self.trilium_status.set_label(
+            f"— selected: {meta.get('title', '')}")
+        self._trilium_pull(meta)
+
+    def _new_note_dispatch(self):
+        if self.mode == "trilium":
+            self._trilium_new_note()
+        else:
+            self.new_note()
+
+    def _new_folder_dispatch(self):
+        if self.mode == "trilium":
+            # In Trilium a note IS a folder: same create, it can hold children.
+            self._trilium_new_note()
+        else:
+            self.new_folder()
+
+    def _trilium_new_note(self):
+        client = self._trilium_client()
+        if client is None:
+            self.trilium_status.set_label("— not connected")
+            return
+        parent_id, parent_title = self._trilium_selected or ("root", "root")
+        dialog = Adw.Dialog(title="New Trilium note", content_width=380)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(16); box.set_margin_bottom(16)
+        box.set_margin_start(16); box.set_margin_end(16)
+        box.append(Gtk.Label(
+            label=f"Created inside: {parent_title} "
+                  "(it can hold child notes too)", xalign=0, wrap=True))
+        entry = Gtk.Entry(placeholder_text="Note title")
+        create = Gtk.Button(label="Create in Trilium",
+                            css_classes=["suggested-action"])
+        box.append(entry); box.append(create)
+        dialog.set_child(box)
+        def on_create(*_a):
+            title = entry.get_text().strip() or "New note"
+            dialog.close()
+            import threading
+            def work():
+                try:
+                    created = client.create_note(parent_id, title, "<p></p>")
+                    meta = created["note"]
+                    GLib.idle_add(self._trilium_created, meta)
+                except Exception as e:  # noqa: BLE001
+                    GLib.idle_add(lambda: self.trilium_status.set_label(
+                        f"— create failed: {str(e)[:40]}"))
+            threading.Thread(target=work, daemon=True).start()
+        create.connect("clicked", on_create)
+        entry.connect("activate", on_create)
+        dialog.present(self)
+        entry.grab_focus()
+
+    def _trilium_created(self, meta):
+        self._trilium_refresh()
+        self._trilium_select_pull(meta)
+        return False
 
     def _trilium_pull(self, meta):
         client = self._trilium_client()
