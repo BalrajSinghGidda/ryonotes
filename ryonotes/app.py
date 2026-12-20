@@ -906,6 +906,8 @@ class Window(Adw.ApplicationWindow):
                     prev = state.get(tid, {})
                     local_changed = prev.get("local") not in (None, local_hash)
                     remote_changed = prev.get("remote") not in (None, remote_hash)
+                    self._log(f"sync {path.name} local_changed={local_changed} "
+                              f"remote_changed={remote_changed}")
                     if local_changed and remote_changed:
                         stamp = _time.strftime("%Y%m%d-%H%M%S")
                         conflict = path.with_name(
@@ -952,7 +954,15 @@ class Window(Adw.ApplicationWindow):
         self._sync_running = False
         if not quiet or pulled or pushed or conflicts:
             self.trilium_status.set_label(msg)
-        if pulled:
+        if conflicts:
+            dlg = Adw.AlertDialog(
+                heading="Sync conflict",
+                body="Both sides changed. The Trilium (web) version was "
+                     "kept; your local version was saved as a "
+                     ".conflict-… copy next to the note.")
+            dlg.add_response("ok", "OK")
+            dlg.present(self)
+        if pulled or conflicts:
             self._populate()
             self._reload_current()
         return False
