@@ -759,6 +759,11 @@ class Window(Adw.ApplicationWindow):
                 folder = DEFAULT_VAULT / "trilium"
                 folder.mkdir(parents=True, exist_ok=True)
                 path = folder / f"{slug or 'trilium-note'}.md"
+                if path.exists() and f"trilium_id: {meta['noteId']}" in path.read_text(encoding="utf-8", errors="ignore"):
+                    # Already pulled: clicking opens the local copy, never
+                    # re-downloads over local edits. Sync handles updates.
+                    GLib.idle_add(self._trilium_pulled, path)
+                    return
                 path.write_text(
                     f"---\ntrilium_id: {meta['noteId']}\n---\n\n"
                     f"# {meta.get('title', '')}\n\n{md}", encoding="utf-8")
