@@ -903,7 +903,13 @@ class Window(Adw.ApplicationWindow):
                     if not tid:
                         continue
                     local_hash = hashlib.sha256(body.encode()).hexdigest()
-                    remote_md = trilium_mod.html_to_md(client.content(tid))
+                    remote_html = client.content(tid)
+                    remote_md = trilium_mod.html_to_md(remote_html)
+                    import re as _re2
+                    if _re2.search(r"<li[^>]*>\s*-\s", remote_html):
+                        # Bullet text carries a literal dash on the web;
+                        # force a cleaned push so it shows as a real bullet.
+                        prev = dict(prev); prev["local"] = "dirty-dash"
                     remote_hash = hashlib.sha256(remote_md.encode()).hexdigest()
                     prev = state.get(tid, {})
                     local_changed = prev.get("local") not in (None, local_hash)
