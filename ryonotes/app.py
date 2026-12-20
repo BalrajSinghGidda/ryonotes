@@ -594,10 +594,46 @@ class Window(Adw.ApplicationWindow):
                 self.loading = False
         if text != disk:
             self.current_note.write(text)
+            self._maybe_auto_rename(text)
             self._update_status("saved " + time.strftime("%H:%M:%S"))
             if "trilium_id:" in text:
                 self._schedule_sync()
         self._disk_text = text
+
+    def _maybe_auto_rename(self, text):
+        # H1 is the title: editing it renames the file to match.
+        import re as _re
+        note = self.current_note
+        if note is None or str(note.rel).startswith(("trilium/", "daily/")):
+            return
+        m = _re.search(r"^# (.+)$", text, _re.M)
+        if not m:
+            return
+        title = m.group(1).strip()
+        slug = _re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        if not slug or slug == note.path.stem:
+            return
+        new_path = note.path.with_name(f"{slug}.md")
+        i = 2
+        while new_path.exists():
+            new_path = note.path.with_name(f"{slug}-{i}.md"); i += 1
+        old_title = note.title
+        note.path.rename(new_path)
+        for other in self.vault.notes():
+            if other.path == new_path:
+                continue
+            t = other.read()
+            t2 = _re.sub(r"\[\[" + _re.escape(old_title) + r"(\||\]\])",
+                         f"[[{title}" + r"\1", t, flags=_re.I)
+            if t2 != t:
+                other.write(t2)
+        from .vault import Note
+        self.current_note = Note(new_path, DEFAULT_VAULT)
+        self.current_title = title.upper()
+        self._disk_text = text
+        self._populate(select=new_path)
+        self._update_status(f"renamed → {new_path.name}")
+        self._log(f"auto-rename {note.rel} -> {new_path.name}")
 
     def _update_status(self, state):
         buf = self.editor.get_buffer()
