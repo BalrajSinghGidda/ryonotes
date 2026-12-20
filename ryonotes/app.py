@@ -43,6 +43,7 @@ class Window(Adw.ApplicationWindow):
         self.current_title = "WELCOME"
         self.current_note = None
         self.loading = False
+        self._populating = False
         self.save_timer = None
         self.view_mode = "edit"  # edit | split | preview
         self.draw_areas = []
@@ -251,6 +252,15 @@ class Window(Adw.ApplicationWindow):
 
     # -- data -----------------------------------------------------------
     def _populate(self, select=None):
+        if self._populating:
+            return
+        self._populating = True
+        try:
+            self._populate_inner(select)
+        finally:
+            self._populating = False
+
+    def _populate_inner(self, select=None):
         while (row := self.listbox.get_row_at_index(0)) is not None:
             self.listbox.remove(row)
         query = self.search.get_text() if hasattr(self, "search") else ""
@@ -289,8 +299,11 @@ class Window(Adw.ApplicationWindow):
             self.status.set_label(f"{total} notes · {DEFAULT_VAULT} · Ctrl+N new")
 
     def _on_row(self, _box, row):
-        if row is not None and hasattr(row, "note"):
-            self.open_note(row.note)
+        if self._populating or row is None or not hasattr(row, "note"):
+            return
+        if self.current_note is not None and row.note.path == self.current_note.path:
+            return
+        self.open_note(row.note)
 
     def open_note(self, note):
         self.flush_save()
@@ -299,6 +312,7 @@ class Window(Adw.ApplicationWindow):
         self.loading = True
         self.editor.get_buffer().set_text(note.read())
         self.loading = False
+        self._populating = False
         self.path_label.set_label(f"🗀  {note.path}")
         self._update_status("opened")
         self._populate(select=note.path)
@@ -418,6 +432,7 @@ class Window(Adw.ApplicationWindow):
         self.loading = True
         self.editor.get_buffer().set_text(SAMPLE)
         self.loading = False
+        self._populating = False
         self.path_label.set_label(f"🗀  {DEFAULT_VAULT}")
         self._populate()
         self._queue_redraw()
