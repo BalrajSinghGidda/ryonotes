@@ -380,10 +380,10 @@ class Window(Adw.ApplicationWindow):
         disk = self.current_note.read()
         if disk != self._disk_text and text != disk:
             # External change (e.g. quick capture) while editing: keep both.
-            extra = [ln for ln in disk.splitlines()
-                     if ln.strip() and ln not in (self._disk_text or "")]
+            base = (self._disk_text or "").rstrip()
+            extra = disk[len(base):].strip() if disk.startswith(base) else ""
             if extra:
-                text = text.rstrip() + "\n" + "\n".join(extra) + "\n"
+                text = text.rstrip() + "\n" + extra + "\n"
                 self.loading = True
                 buf.set_text(text)
                 self.loading = False
