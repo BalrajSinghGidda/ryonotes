@@ -388,10 +388,17 @@ class Window(Adw.ApplicationWindow):
             return
         if self._disk_text and disk != self._disk_text and text != disk:
             # External change (e.g. quick capture) while editing: keep both.
-            base = (self._disk_text or "").rstrip()
-            extra = disk[len(base):].strip() if disk.startswith(base) else ""
+            import difflib
+            base_lines = (self._disk_text or "").splitlines()
+            disk_lines = disk.splitlines()
+            extra = []
+            for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(
+                    None, base_lines, disk_lines).get_opcodes():
+                if tag in ("insert", "replace"):
+                    extra.extend(disk_lines[j1:j2])
+            extra = [ln for ln in extra if ln.strip() and ln not in text]
             if extra:
-                text = text.rstrip() + "\n" + extra + "\n"
+                text = text.rstrip() + "\n" + "\n".join(extra) + "\n"
                 self.loading = True
                 buf.set_text(text)
                 self.loading = False

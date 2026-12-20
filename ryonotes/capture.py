@@ -57,6 +57,9 @@ class CaptureWindow(Adw.ApplicationWindow):
             # Append-only: never clobber edits the main window may be making.
             with note.path.open("a", encoding="utf-8") as fh:
                 fh.write(f"- {stamp} {text}\n")
+            log = Path.home() / ".cache" / "ryonotes-capture.log"
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(f"{stamp} saved to {note.path}: {text}\n")
         self.get_application().quit()
 
 
