@@ -195,7 +195,8 @@ def md_to_html(md: str) -> str:
         elif re.match(r"^\s*[-*]\s+", line):
             if not in_list:
                 out.append("<ul>"); in_list = True
-            out.append(f"<li>{inline(re.sub(r'^\\s*[-*]\\s+', '', line))}</li>")
+            item = re.sub(r"^(\s*[-*]\s+)+", "", line)
+            out.append(f"<li>{inline(item)}</li>")
         elif line.strip() in ("---", "***"):
             if in_list:
                 out.append("</ul>"); in_list = False
