@@ -523,6 +523,8 @@ class Window(Adw.ApplicationWindow):
             self._graph_pan = [0.0, 0.0]
             self._graph_selected = None
             self._graph_cache = None
+            self._graph_degrees = None
+            self._graph_energy = 999
             if self._graph_timer is None:
                 self._graph_timer = GLib.timeout_add(16, self._graph_tick)  # ~60fps
             self.graph_area.queue_draw()
@@ -696,8 +698,9 @@ class Window(Adw.ApplicationWindow):
         if not self.graph_area.get_visible():
             self._graph_timer = None
             return False
-        self._graph_step()
-        self.graph_area.queue_draw()
+        if getattr(self, "_graph_energy", 999) > 0.5 or self._graph_drag:
+            self._graph_step()
+            self.graph_area.queue_draw()
         return True
 
     def _graph_step(self):
@@ -714,21 +717,32 @@ class Window(Adw.ApplicationWindow):
                                            cy + r * math.sin(a)]
                 self._graph_vel[n.path] = [0.0, 0.0]
         pos, vel = self._graph_pos, self._graph_vel
+        cell = 90
+        grid = {}
+        for n in notes:
+            key = (int(pos[n.path][0] // cell), int(pos[n.path][1] // cell))
+            grid.setdefault(key, []).append(n)
+        energy = 0.0
         for n in notes:
             if self._graph_drag == n.path:
                 continue
             fx = (cx - pos[n.path][0]) * 0.006
             fy = (cy - pos[n.path][1]) * 0.006
-            for m in notes:
-                if m.path == n.path:
-                    continue
-                dx = pos[n.path][0] - pos[m.path][0]
-                dy = pos[n.path][1] - pos[m.path][1]
-                d2 = dx * dx + dy * dy + 40
-                f = min(2600, 90000 / max(len(notes), 1)) / d2
-                fx += dx * f; fy += dy * f
+            gx, gy = int(pos[n.path][0] // cell), int(pos[n.path][1] // cell)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for m in grid.get((gx + dx, gy + dy), []):
+                        if m.path == n.path:
+                            continue
+                        ddx = pos[n.path][0] - pos[m.path][0]
+                        ddy = pos[n.path][1] - pos[m.path][1]
+                        d2 = ddx * ddx + ddy * ddy + 40
+                        f = min(2600, 90000 / max(len(notes), 1)) / d2
+                        fx += ddx * f; fy += ddy * f
             vel[n.path][0] = (vel[n.path][0] + fx) * 0.82
             vel[n.path][1] = (vel[n.path][1] + fy) * 0.82
+            energy += abs(vel[n.path][0]) + abs(vel[n.path][1])
+        self._graph_energy = energy
         for a, b in edges:
             if a not in pos or b not in pos:
                 continue
@@ -794,8 +808,14 @@ class Window(Adw.ApplicationWindow):
         for a, b in edges:
             if a in pos and b in pos:
                 cr.move_to(*pos[a]); cr.line_to(*pos[b]); cr.stroke()
+        if getattr(self, "_graph_degrees", None) is None:
+            deg_map = {}
+            for a, b in edges:
+                deg_map[a] = deg_map.get(a, 0) + 1
+                deg_map[b] = deg_map.get(b, 0) + 1
+            self._graph_degrees = deg_map
         for n, x, y in self._graph_nodes:
-            deg = sum(1 for a, b in edges if a == n.path or b == n.path)
+            deg = self._graph_degrees.get(n.path, 0)
             r = (4 + min(deg, 40) ** 0.5 * 2.2) * self._graph_zoom
             if self._graph_selected == n.path:
                 c = hex_rgba(p["primary"], 0.35)
