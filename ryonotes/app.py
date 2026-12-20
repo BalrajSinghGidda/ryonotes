@@ -44,6 +44,8 @@ class Window(Adw.ApplicationWindow):
         self.current_note = None
         self.loading = False
         self._populating = False
+        self._disk_text = None
+        self._note_monitor = None
         self.save_timer = None
         self.view_mode = "edit"  # edit | split | preview
         self.draw_areas = []
@@ -259,6 +261,8 @@ class Window(Adw.ApplicationWindow):
             self._populate_inner(select)
         finally:
             self._populating = False
+        self._disk_text = None
+        self._note_monitor = None
 
     def _populate_inner(self, select=None):
         while (row := self.listbox.get_row_at_index(0)) is not None:
@@ -310,14 +314,47 @@ class Window(Adw.ApplicationWindow):
         self.current_note = note
         self.current_title = note.title.upper()
         self.loading = True
-        self.editor.get_buffer().set_text(note.read())
+        self._disk_text = note.read()
+        self.editor.get_buffer().set_text(self._disk_text)
         self.loading = False
+        self._watch_note(note)
         self._populating = False
+        self._disk_text = None
+        self._note_monitor = None
         self.path_label.set_label(f"🗀  {note.path}")
         self._update_status("opened")
         self._populate(select=note.path)
         self.refresh_preview()
         self._queue_redraw()
+
+    def _watch_note(self, note):
+        if self._note_monitor is not None:
+            self._note_monitor.cancel()
+        f = Gio.File.new_for_path(str(note.path))
+        self._note_monitor = f.monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self._note_monitor.connect("changed", self._on_note_changed)
+
+    def _on_note_changed(self, *_args):
+        if self.current_note is None:
+            return
+        try:
+            disk = self.current_note.read()
+        except OSError:
+            return
+        if disk == self._disk_text:
+            return
+        buf = self.editor.get_buffer()
+        current = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        if current == self._disk_text:
+            # No unsaved edits: reload so captures appear live.
+            self.loading = True
+            buf.set_text(disk)
+            self.loading = False
+            self._disk_text = disk
+            self._update_status("updated externally")
+            self.refresh_preview()
+            self._populate(select=self.current_note.path)
+        # else: merge happens in flush_save
 
     def _on_edit(self, _buf):
         if self.loading:
@@ -340,9 +377,20 @@ class Window(Adw.ApplicationWindow):
             return
         buf = self.editor.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
-        if text != self.current_note.read():
+        disk = self.current_note.read()
+        if disk != self._disk_text and text != disk:
+            # External change (e.g. quick capture) while editing: keep both.
+            extra = [ln for ln in disk.splitlines()
+                     if ln.strip() and ln not in (self._disk_text or "")]
+            if extra:
+                text = text.rstrip() + "\n" + "\n".join(extra) + "\n"
+                self.loading = True
+                buf.set_text(text)
+                self.loading = False
+        if text != disk:
             self.current_note.write(text)
             self._update_status("saved " + time.strftime("%H:%M:%S"))
+        self._disk_text = text
 
     def _update_status(self, state):
         buf = self.editor.get_buffer()
@@ -433,6 +481,8 @@ class Window(Adw.ApplicationWindow):
         self.editor.get_buffer().set_text(SAMPLE)
         self.loading = False
         self._populating = False
+        self._disk_text = None
+        self._note_monitor = None
         self.path_label.set_label(f"🗀  {DEFAULT_VAULT}")
         self._populate()
         self._queue_redraw()
