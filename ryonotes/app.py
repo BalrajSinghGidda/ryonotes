@@ -509,6 +509,32 @@ class Window(Adw.ApplicationWindow):
             self.loading = False
             self._disk_text = disk
             return
+        if self._disk_text and disk != self._disk_text and text != disk \
+                and text != self._disk_text:
+            # Both sides changed (e.g. sync pulled a web edit while this
+            # buffer was dirty): disk wins, buffer stashed, never override.
+            import difflib as _dl
+            base_lines = self._disk_text.splitlines()
+            disk_lines = disk.splitlines()
+            inserts = []
+            for tag, _i1, _i2, j1, j2 in _dl.SequenceMatcher(
+                    None, base_lines, disk_lines).get_opcodes():
+                if tag == "insert":
+                    inserts.extend(disk_lines[j1:j2])
+            capture_only = inserts and all(
+                ln.strip().startswith("- ") and len(ln) > 8
+                and ln[2:4].isdigit() and ln[4] == ":"
+                for ln in inserts if ln.strip())
+            if not capture_only:
+                stash = Path.home() / ".cache" / f"ryonotes-conflict-{int(time.time())}.md"
+                stash.write_text(text, encoding="utf-8")
+                self._log(f"conflict: disk wins, stashed buffer to {stash}")
+                self.loading = True
+                buf.set_text(disk)
+                self.loading = False
+                self._disk_text = disk
+                self._update_status("conflict: pulled version kept")
+                return
         if self._disk_text and disk != self._disk_text and text != disk:
             # External change (e.g. quick capture) while editing: keep both.
             import difflib
