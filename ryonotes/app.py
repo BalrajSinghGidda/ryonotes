@@ -325,11 +325,19 @@ class Window(Adw.ApplicationWindow):
         self._graph_pos = {}
         self._graph_vel = {}
         self._graph_drag = None
+        self._graph_zoom = 1.0
+        self._graph_pan = [0.0, 0.0]
+        self._graph_selected = None
+        self._graph_panning = None
+        scroll = Gtk.EventControllerScroll(
+            flags=Gtk.EventControllerScrollFlags.VERTICAL)
+        scroll.connect("scroll", self._graph_scroll)
+        self.graph_area.add_controller(scroll)
         self._graph_timer = None
         drag = Gtk.GestureDrag()
         drag.connect("drag-begin", self._graph_drag_begin)
         drag.connect("drag-update", self._graph_drag_update)
-        drag.connect("drag-end", lambda *_a: setattr(self, "_graph_drag", None))
+        drag.connect("drag-end", self._graph_drag_end)
         self.graph_area.add_controller(drag)
         overlay.add_overlay(self.graph_area)
         frame.append(overlay)
@@ -496,6 +504,9 @@ class Window(Adw.ApplicationWindow):
         if which == "graph":
             self._graph_pos = {}
             self._graph_vel = {}
+            self._graph_zoom = 1.0
+            self._graph_pan = [0.0, 0.0]
+            self._graph_selected = None
             if self._graph_timer is None:
                 self._graph_timer = GLib.timeout_add(33, self._graph_tick)
             self.graph_area.queue_draw()
@@ -560,6 +571,28 @@ class Window(Adw.ApplicationWindow):
                     edges.append((n.path, t.path))
         return notes, edges
 
+    def _graph_drag_end(self, *_a):
+        self._graph_drag = None
+        self._graph_panning = None
+
+    def _graph_to_screen(self, x, y):
+        w = max(self.graph_area.get_width(), 400)
+        h = max(self.graph_area.get_height(), 300)
+        return (w / 2 + (x - w / 2) * self._graph_zoom + self._graph_pan[0],
+                h / 2 + (y - h / 2) * self._graph_zoom + self._graph_pan[1])
+
+    def _graph_to_world(self, x, y):
+        w = max(self.graph_area.get_width(), 400)
+        h = max(self.graph_area.get_height(), 300)
+        return (w / 2 + (x - w / 2 - self._graph_pan[0]) / self._graph_zoom,
+                h / 2 + (y - h / 2 - self._graph_pan[1]) / self._graph_zoom)
+
+    def _graph_scroll(self, _c, _dx, dy):
+        factor = 0.9 if dy > 0 else 1.1
+        self._graph_zoom = max(0.25, min(4.0, self._graph_zoom * factor))
+        self.graph_area.queue_draw()
+        return True
+
     def _graph_tick(self):
         if not self.graph_area.get_visible():
             self._graph_timer = None
@@ -619,15 +652,21 @@ class Window(Adw.ApplicationWindow):
         for note, nx, ny in self._graph_nodes:
             if (x - nx) ** 2 + (y - ny) ** 2 < 22 ** 2:
                 self._graph_drag = note.path
-                self._graph_drag_start = (x, y, nx, ny)
+                wx, wy = self._graph_pos[note.path]
+                self._graph_drag_start = (wx, wy)
                 return
+        self._graph_panning = list(self._graph_pan)
 
     def _graph_drag_update(self, _g, dx, dy):
-        if self._graph_drag is None:
-            return
-        _x, _y, nx, ny = self._graph_drag_start
-        self._graph_pos[self._graph_drag] = [nx + dx, ny + dy]
-        self._graph_vel[self._graph_drag] = [0.0, 0.0]
+        if self._graph_drag is not None:
+            wx, wy = self._graph_drag_start
+            self._graph_pos[self._graph_drag] = [
+                wx + dx / self._graph_zoom, wy + dy / self._graph_zoom]
+            self._graph_vel[self._graph_drag] = [0.0, 0.0]
+        elif self._graph_panning is not None:
+            self._graph_pan = [self._graph_panning[0] + dx,
+                               self._graph_panning[1] + dy]
+            self.graph_area.queue_draw()
 
     def _draw_graph(self, _area, cr, width, height):
         import math
@@ -635,7 +674,8 @@ class Window(Adw.ApplicationWindow):
         notes, edges = self._graph_data()
         if not self._graph_pos:
             self._graph_step()
-        pos = {k: tuple(v) for k, v in self._graph_pos.items()}
+        pos = {k: self._graph_to_screen(v[0], v[1])
+               for k, v in self._graph_pos.items()}
         self._graph_nodes = [(n, pos[n.path][0], pos[n.path][1])
                              for n in notes if n.path in pos]
         c = hex_rgba(p["outline"], 0.7)
@@ -646,7 +686,11 @@ class Window(Adw.ApplicationWindow):
                 cr.move_to(*pos[a]); cr.line_to(*pos[b]); cr.stroke()
         for n, x, y in self._graph_nodes:
             deg = sum(1 for a, b in edges if a == n.path or b == n.path)
-            r = 5 + deg * 2
+            r = (5 + deg * 2) * self._graph_zoom
+            if self._graph_selected == n.path:
+                c = hex_rgba(p["primary"], 0.35)
+                cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+                cr.arc(x, y, r + 7, 0, 2 * math.pi); cr.fill()
             c = hex_rgba(p["primary"], 1)
             cr.set_source_rgba(c.red, c.green, c.blue, 1)
             cr.arc(x, y, r, 0, 2 * math.pi); cr.fill()
@@ -657,11 +701,18 @@ class Window(Adw.ApplicationWindow):
             cr.move_to(x - ext.width / 2, y + r + 14)
             cr.show_text(n.title[:28])
 
-    def _graph_clicked(self, _g, _n, x, y):
+    def _graph_clicked(self, _g, n_press, x, y):
         for note, nx, ny in self._graph_nodes:
-            if (x - nx) ** 2 + (y - ny) ** 2 < 18 ** 2:
-                self.open_note(note)
+            if (x - nx) ** 2 + (y - ny) ** 2 < 20 ** 2:
+                if n_press >= 2:
+                    self.open_note(note)
+                else:
+                    self._graph_selected = note.path
+                    self.status.set_label(f"graph · {note.title} · double-click to open")
+                    self.graph_area.queue_draw()
                 return
+        self._graph_selected = None
+        self.graph_area.queue_draw()
 
     def _toggle_folder(self, folder):
         if folder in self._collapsed_folders:
