@@ -580,7 +580,10 @@ class Window(Adw.ApplicationWindow):
     def _graph_data_fresh(self):
         import re as _re, math
         if self.mode == "trilium":
-            return self._fetch_trilium_graph()
+            if self._trilium_graph is None:
+                self._start_trilium_graph_fetch()
+                return [], []
+            return self._trilium_graph
         else:
             notes = [n for n in self.vault.notes()
                      if not str(n.rel).startswith("trilium/")]
@@ -599,11 +602,32 @@ class Window(Adw.ApplicationWindow):
 
     def _set_graph_kind(self, kind):
         self._graph_kind = kind
+        self._trilium_graph = None
         self._graph_cache = None
         self._graph_pos = {}; self._graph_vel = {}
         self._graph_zoom = 1.0; self._graph_pan = [0.0, 0.0]
         self.status.set_label(f"graph · trilium {kind} map")
         self.graph_area.queue_draw()
+
+    def _start_trilium_graph_fetch(self):
+        if getattr(self, "_graph_fetching", False):
+            return
+        self._graph_fetching = True
+        self.status.set_label("graph · pulling all Trilium notes…")
+        import threading
+        def work():
+            data = self._fetch_trilium_graph()
+            def done():
+                self._trilium_graph = data
+                self._graph_cache = None
+                self._graph_fetching = False
+                self._graph_pos = {}; self._graph_vel = {}
+                self.status.set_label(
+                    f"graph · {len(data[0])} notes · {len(data[1])} links")
+                self.graph_area.queue_draw()
+                return False
+            GLib.idle_add(done)
+        threading.Thread(target=work, daemon=True).start()
 
     def _fetch_trilium_graph(self):
         client = self._trilium_client()
@@ -745,6 +769,15 @@ class Window(Adw.ApplicationWindow):
         import math
         p = self.theme.palette
         notes, edges = self._graph_data()
+        if not notes:
+            c = hex_rgba(p["onSurfaceVariant"], 0.9)
+            cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+            cr.select_font_face("monospace"); cr.set_font_size(13)
+            msg = "pulling all Trilium notes…" if self.mode == "trilium" else "no notes"
+            ext = cr.text_extents(msg)
+            cr.move_to(width / 2 - ext.width / 2, height / 2)
+            cr.show_text(msg)
+            return
         if not self._graph_pos:
             self._graph_step()
         pos = {k: self._graph_to_screen(v[0], v[1])
