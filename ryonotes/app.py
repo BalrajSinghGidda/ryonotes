@@ -330,12 +330,14 @@ class Window(Adw.ApplicationWindow):
     def _watch_note(self, note):
         if self._note_monitor is not None:
             self._note_monitor.cancel()
-        f = Gio.File.new_for_path(str(note.path))
-        self._note_monitor = f.monitor_file(Gio.FileMonitorFlags.NONE, None)
+        f = Gio.File.new_for_path(str(note.path.parent))
+        self._note_monitor = f.monitor_directory(Gio.FileMonitorFlags.NONE, None)
         self._note_monitor.connect("changed", self._on_note_changed)
 
-    def _on_note_changed(self, *_args):
+    def _on_note_changed(self, _mon, file, _other, _event):
         if self.current_note is None:
+            return
+        if file is not None and file.get_basename() != self.current_note.path.name:
             return
         try:
             disk = self.current_note.read()
@@ -378,7 +380,13 @@ class Window(Adw.ApplicationWindow):
         buf = self.editor.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
         disk = self.current_note.read()
-        if disk != self._disk_text and text != disk:
+        if self._disk_text is not None and text == self._disk_text and disk != text:
+            self.loading = True
+            buf.set_text(disk)
+            self.loading = False
+            self._disk_text = disk
+            return
+        if self._disk_text and disk != self._disk_text and text != disk:
             # External change (e.g. quick capture) while editing: keep both.
             base = (self._disk_text or "").rstrip()
             extra = disk[len(base):].strip() if disk.startswith(base) else ""
