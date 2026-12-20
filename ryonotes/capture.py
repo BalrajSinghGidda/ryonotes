@@ -1,0 +1,76 @@
+"""Quick capture: tiny lithic window, Enter appends a timestamped line to
+today's daily note and closes. Bound to Mod+Shift+N in Umbriel user.toml."""
+import sys
+import time
+from pathlib import Path
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Adw, Gdk, Gio, Gtk
+
+from .theme import ThemeWatcher
+from .vault import LocalVault
+
+VAULT = Path.home() / "Notes"
+
+
+class CaptureWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Ryonotes Capture",
+                         default_width=560, default_height=120,
+                         resizable=False)
+        self.add_css_class("ryo-window")
+        self.theme = ThemeWatcher()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(14); box.set_margin_bottom(14)
+        box.set_margin_start(16); box.set_margin_end(16)
+        head = Gtk.Box(spacing=8)
+        head.append(Gtk.Label(label="力", css_classes=["ryo-logo-mark"]))
+        head.append(Gtk.Label(label="CAPTURE  捕", css_classes=["ryo-logo"]))
+        head.append(Gtk.Box(hexpand=True))
+        head.append(Gtk.Label(label="→ daily note", css_classes=["ryo-note-sub"]))
+        box.append(head)
+        self.entry = Gtk.Entry(placeholder_text="Capture a thought…  (Enter saves, Esc cancels)",
+                               css_classes=["ryo-search"])
+        self.entry.connect("activate", self._save)
+        box.append(self.entry)
+        self.set_content(box)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._keys)
+        self.add_controller(keys)
+        self.entry.grab_focus()
+
+    def _keys(self, _c, keyval, _code, _state):
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def _save(self, *_args):
+        text = self.entry.get_text().strip()
+        if text:
+            vault = LocalVault(VAULT)
+            note = vault.daily()
+            stamp = time.strftime("%H:%M")
+            content = note.read().rstrip() + f"\n- {stamp} {text}\n"
+            note.write(content)
+        self.close()
+
+
+class CaptureApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="dev.ryoku.ryonotes.capture",
+                         flags=Gio.ApplicationFlags.FLAGS_NONE)
+
+    def do_activate(self):
+        CaptureWindow(self).present()
+
+
+def main():
+    return CaptureApp().run(sys.argv[:1])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
