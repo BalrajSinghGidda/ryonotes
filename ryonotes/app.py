@@ -123,6 +123,11 @@ class Window(Adw.ApplicationWindow):
                                tooltip_text="Today's daily note (Ctrl+D)")
         daily_btn.connect("clicked", lambda *_: self.open_daily())
         bar.append(daily_btn)
+        graph_btn = Gtk.Button(icon_name="network-workgroup-symbolic",
+                               css_classes=["flat"],
+                               tooltip_text="Graph view (Ctrl+G)")
+        graph_btn.connect("clicked", lambda *_: self.toggle_graph())
+        bar.append(graph_btn)
         del_btn = Gtk.Button(icon_name="user-trash-symbolic", css_classes=["flat"],
                              tooltip_text="Move note to trash (Ctrl+Delete)")
         del_btn.connect("clicked", lambda *_: self.delete_note())
@@ -284,7 +289,24 @@ class Window(Adw.ApplicationWindow):
         panes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         panes.append(self.edit_scroll)
         panes.append(self.preview_scroll)
+        self._panes = panes
         overlay.add_overlay(panes)
+        self.folder_scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        self.folder_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                  spacing=8)
+        self.folder_box.set_margin_start(44); self.folder_box.set_margin_end(44)
+        self.folder_box.set_margin_top(28); self.folder_box.set_margin_bottom(28)
+        self.folder_scroll.set_child(self.folder_box)
+        self.folder_scroll.set_visible(False)
+        overlay.add_overlay(self.folder_scroll)
+        self.graph_area = Gtk.DrawingArea(hexpand=True, vexpand=True)
+        self.graph_area.set_draw_func(self._draw_graph)
+        gclick = Gtk.GestureClick()
+        gclick.connect("released", self._graph_clicked)
+        self.graph_area.add_controller(gclick)
+        self.graph_area.set_visible(False)
+        self._graph_nodes = []
+        overlay.add_overlay(self.graph_area)
         frame.append(overlay)
         return frame
 
@@ -400,6 +422,8 @@ class Window(Adw.ApplicationWindow):
                     hbtn.set_margin_start(depth * 14)
                     hbtn.connect("clicked",
                                  lambda *_a, f=folder: self._toggle_folder(f))
+                    hbtn.connect("clicked",
+                                 lambda *_a, f=folder: self.open_folder_view(f))
                     hrow.set_child(hbtn)
                     self.listbox.append(hrow)
             if not query and any(
@@ -440,6 +464,109 @@ class Window(Adw.ApplicationWindow):
         if self.current_note is None:
             self.status.set_label(f"{total} notes · {DEFAULT_VAULT} · Ctrl+N new")
 
+    def _show_pane(self, which):
+        self._panes.set_visible(which == "editor")
+        self.folder_scroll.set_visible(which == "folder")
+        self.graph_area.set_visible(which == "graph")
+        if which == "graph":
+            self.graph_area.queue_draw()
+
+    def open_folder_view(self, folder):
+        self.flush_save()
+        while (c := self.folder_box.get_first_child()) is not None:
+            self.folder_box.remove(c)
+        title = Gtk.Label(label=f"§ {folder}/", xalign=0,
+                          css_classes=["ryo-folder-title"])
+        self.folder_box.append(title)
+        notes = [n for n in self.vault.notes()
+                 if str(n.rel).startswith(folder + "/")
+                 and not str(n.rel).startswith("trilium/")]
+        subfolders = sorted({str(n.rel).split("/")[len(folder.split("/"))]
+                             for n in notes
+                             if len(str(n.rel).split("/")) > len(folder.split("/")) + 1})
+        for sub in subfolders:
+            btn = Gtk.Button(label=f"▸ {sub}/", css_classes=["ryo-link-btn"])
+            btn.set_halign(Gtk.Align.START)
+            btn.connect("clicked",
+                        lambda *_a, f=f"{folder}/{sub}": self.open_folder_view(f))
+            self.folder_box.append(btn)
+        for note in sorted(notes, key=lambda n: n.title.lower()):
+            if len(str(note.rel).split("/")) != len(folder.split("/")) + 1:
+                continue
+            btn = Gtk.Button(label=f"— {note.title}",
+                             css_classes=["ryo-link-btn", "ryo-folder-note"])
+            btn.set_halign(Gtk.Align.START)
+            btn.connect("clicked", lambda *_a, n=note: self.open_note(n))
+            self.folder_box.append(btn)
+            preview = " ".join(note.read().split())[:120]
+            self.folder_box.append(Gtk.Label(
+                label=f"    {preview}", xalign=0, wrap=True,
+                css_classes=["ryo-note-sub"]))
+        self.current_title = folder.upper()
+        self._show_pane("folder")
+        self._queue_redraw()
+
+    def toggle_graph(self):
+        if self.graph_area.get_visible():
+            self._show_pane("editor")
+        else:
+            self.flush_save()
+            self.current_title = "GRAPH"
+            self._show_pane("graph")
+
+    def _graph_data(self):
+        import re as _re, math
+        notes = [n for n in self.vault.notes()
+                 if not str(n.rel).startswith("trilium/")]
+        titles = {n.title.lower(): n for n in notes}
+        edges = []
+        for n in notes:
+            for target in _re.findall(r"\[\[([^\]|]+)", n.read()):
+                t = titles.get(target.strip().lower())
+                if t is not None and t.path != n.path:
+                    edges.append((n.path, t.path))
+        return notes, edges
+
+    def _draw_graph(self, _area, cr, width, height):
+        import math
+        p = self.theme.palette
+        notes, edges = self._graph_data()
+        cx, cy = width / 2, height / 2
+        radius = max(60, min(width, height) / 2 - 90)
+        pos = {}
+        for i, n in enumerate(notes):
+            if len(notes) == 1:
+                pos[n.path] = (cx, cy)
+            else:
+                a = 2 * math.pi * i / len(notes) - math.pi / 2
+                pos[n.path] = (cx + radius * math.cos(a),
+                               cy + radius * math.sin(a))
+        self._graph_nodes = [(n, pos[n.path][0], pos[n.path][1])
+                             for n in notes]
+        c = hex_rgba(p["outline"], 0.7)
+        cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+        cr.set_line_width(1)
+        for a, b in edges:
+            cr.move_to(*pos[a]); cr.line_to(*pos[b]); cr.stroke()
+        for n, x, y in self._graph_nodes:
+            deg = sum(1 for a, b in edges if a == n.path or b == n.path)
+            r = 5 + deg * 2
+            c = hex_rgba(p["primary"], 1)
+            cr.set_source_rgba(c.red, c.green, c.blue, 1)
+            cr.arc(x, y, r, 0, 2 * math.pi); cr.fill()
+            c = hex_rgba(p["onSurface"], 0.9)
+            cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+            cr.select_font_face("monospace"); cr.set_font_size(10)
+            ext = cr.text_extents(n.title[:28])
+            cr.move_to(x - ext.width / 2, y + r + 14)
+            cr.show_text(n.title[:28])
+
+    def _graph_clicked(self, _g, _n, x, y):
+        for note, nx, ny in self._graph_nodes:
+            if (x - nx) ** 2 + (y - ny) ** 2 < 18 ** 2:
+                self.open_note(note)
+                return
+
     def _toggle_folder(self, folder):
         if folder in self._collapsed_folders:
             self._collapsed_folders.discard(folder)
@@ -457,6 +584,8 @@ class Window(Adw.ApplicationWindow):
         self.open_note(row.note)
 
     def open_note(self, note):
+        if hasattr(self, "_panes"):
+            self._show_pane("editor")
         self.flush_save()
         self.current_note = note
         self.current_title = note.title.upper()
@@ -1233,7 +1362,8 @@ class App(Adw.Application):
                           ("<Control>d", win.open_daily),
                           ("<Control>backslash", win.toggle_sidebar),
                           ("<Control>r", win.rename_note),
-                          ("F2", win.rename_note)):
+                          ("F2", win.rename_note),
+                          ("<Control>g", win.toggle_graph)):
             action = Gio.SimpleAction.new(accel, None)
             action.connect("activate", lambda *_a, f=fn: f())
             self.add_action(action)
