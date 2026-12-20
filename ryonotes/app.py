@@ -553,7 +553,7 @@ class Window(Adw.ApplicationWindow):
         head = Gtk.Box(spacing=2)
         has_kids = bool(meta.get("childNoteIds"))
         toggle = Gtk.Button(label="▸" if has_kids else "·",
-                            css_classes=["ryo-link-btn"])
+                            css_classes=["ryo-tree-toggle"])
         title = Gtk.Button(label=f"— {meta.get('title', 'untitled')}",
                            css_classes=["ryo-link-btn"])
         title.set_halign(Gtk.Align.START)

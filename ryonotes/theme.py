@@ -68,6 +68,16 @@ def css_for(p: dict) -> bytes:
     .ryo-recent {{ font-weight: 400; font-size: 10pt; padding: 2px 10px;
         color: {p['onSurfaceVariant']}; }}
     .ryo-accent {{ color: {p['primary']}; }}
+    .ryo-link-btn {{ background: transparent; border: none; box-shadow: none;
+        padding: 2px 6px; margin: 0; min-height: 0; min-width: 0;
+        font-size: 10pt; font-weight: 400; color: {p['onSurfaceVariant']}; }}
+    .ryo-link-btn:hover {{ background: {p['surfaceContainerLow']};
+        color: {p['onSurface']}; border-radius: 4px; }}
+    .ryo-link-btn:active {{ background: {p['surfaceContainerHighest']}; }}
+    .ryo-tree-toggle {{ background: transparent; border: none;
+        box-shadow: none; padding: 2px 2px; margin: 0; min-height: 0;
+        min-width: 16px; font-size: 8pt; color: {p['outline']}; }}
+    .ryo-tree-toggle:hover {{ color: {p['primary']}; background: transparent; }}
     """.encode()
 
 
