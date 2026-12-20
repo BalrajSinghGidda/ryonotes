@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from .theme import ThemeWatcher
 from .preview import render as render_preview
 from .vault import LocalVault
+from . import trilium as trilium_mod
 
 APP_ID = "dev.ryoku.ryonotes"
 DEFAULT_VAULT = Path.home() / "Notes"
@@ -137,6 +138,15 @@ class Window(Adw.ApplicationWindow):
         self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
                                      xalign=0, css_classes=["ryo-note-sub"])
         box.append(self.vault_label)
+        box.append(self._section("06", "TRILIUM", "樹"))
+        self.trilium_status = Gtk.Label(label="— not connected", xalign=0,
+                                        css_classes=["ryo-note-sub"])
+        box.append(self.trilium_status)
+        self.trilium_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.append(self.trilium_box)
+        tbtn = Gtk.Button(label="Connect Trilium…", css_classes=["ryo-link-btn"])
+        tbtn.connect("clicked", lambda *_: self._trilium_connect_dialog())
+        box.append(tbtn)
         box.append(Gtk.Box(vexpand=True))
         foot = Gtk.Box(spacing=8)
         foot.append(Gtk.Label(label="Notes", css_classes=["ryo-note-sub"]))
@@ -493,6 +503,126 @@ class Window(Adw.ApplicationWindow):
             name = self.preview.get_buffer().get_text(start, end, False).strip()
             if name:
                 self.follow_link(name)
+
+    # ---- Trilium (phase 3) ----
+    def _trilium_client(self):
+        url = trilium_mod.load_url()
+        token = trilium_mod.load_token(url)
+        if not token:
+            return None
+        return trilium_mod.TriliumClient(url, token)
+
+    def _trilium_refresh(self):
+        client = self._trilium_client()
+        if client is None:
+            self.trilium_status.set_label("— not connected")
+            return
+        self.trilium_status.set_label("— connecting…")
+        import threading
+        def work():
+            try:
+                info = client.app_info()
+                kids = client.children("root")
+                GLib.idle_add(self._trilium_show, info, kids, None)
+            except Exception as e:  # noqa: BLE001
+                GLib.idle_add(self._trilium_show, None, None, str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _trilium_show(self, info, kids, error):
+        while (child := self.trilium_box.get_first_child()) is not None:
+            self.trilium_box.remove(child)
+        if error:
+            self.trilium_status.set_label(f"— {error[:40]}")
+            return False
+        self.trilium_status.set_label(
+            f"— connected · v{info.get('appVersion', '?')}")
+        for kid in kids:
+            if kid.get("type") not in ("text", "code", "book"):
+                continue
+            btn = Gtk.Button(label=f"— {kid.get('title', 'untitled')}",
+                             css_classes=["ryo-link-btn"])
+            btn.set_halign(Gtk.Align.START)
+            btn.connect("clicked",
+                        lambda *_a, k=kid: self._trilium_pull(k))
+            self.trilium_box.append(btn)
+        return False
+
+    def _trilium_pull(self, meta):
+        client = self._trilium_client()
+        if client is None:
+            return
+        import threading, re as _re
+        def work():
+            try:
+                html = client.content(meta["noteId"])
+                md = trilium_mod.html_to_md(html)
+                slug = _re.sub(r"[^a-z0-9]+", "-",
+                               meta.get("title", "trilium-note").lower()).strip("-")
+                folder = DEFAULT_VAULT / "trilium"
+                folder.mkdir(parents=True, exist_ok=True)
+                path = folder / f"{slug or 'trilium-note'}.md"
+                path.write_text(
+                    f"---\ntrilium_id: {meta['noteId']}\n---\n\n"
+                    f"# {meta.get('title', '')}\n\n{md}", encoding="utf-8")
+                GLib.idle_add(self._trilium_pulled, path)
+            except Exception as e:  # noqa: BLE001
+                GLib.idle_add(
+                    lambda: self.trilium_status.set_label(f"— {str(e)[:40]}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _trilium_pulled(self, path):
+        self._populate()
+        for note in self.vault.notes():
+            if note.path == path:
+                self.open_note(note)
+                break
+        return False
+
+    def _trilium_connect_dialog(self):
+        dialog = Adw.Dialog(title="Connect Trilium", content_width=420)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(16); box.set_margin_bottom(16)
+        box.set_margin_start(16); box.set_margin_end(16)
+        box.append(Gtk.Label(
+            label="Server URL and ETAPI token (Trilium → Options → ETAPI). "
+                  "Token is stored in your keyring.", wrap=True, xalign=0))
+        url_entry = Gtk.Entry(text=trilium_mod.load_url())
+        token_entry = Gtk.PasswordEntry(placeholder_text="ETAPI token",
+                                        show_peek_icon=True)
+        status = Gtk.Label(label="", xalign=0, wrap=True)
+        save = Gtk.Button(label="Test and save", css_classes=["suggested-action"])
+        box.append(url_entry); box.append(token_entry)
+        box.append(status); box.append(save)
+        dialog.set_child(box)
+        def on_save(*_a):
+            url = url_entry.get_text().strip().rstrip("/")
+            token = token_entry.get_text().strip()
+            if not url or not token:
+                status.set_label("Both fields needed.")
+                return
+            status.set_label("Testing…")
+            import threading
+            def work():
+                try:
+                    info = trilium_mod.TriliumClient(url, token).app_info()
+                    trilium_mod.save_url(url)
+                    ok = trilium_mod.store_token(url, token)
+                    GLib.idle_add(done, info, ok, None)
+                except Exception as e:  # noqa: BLE001
+                    GLib.idle_add(done, None, False, str(e))
+            def done(info, ok, error):
+                if error:
+                    status.set_label(f"Failed: {error[:120]}")
+                else:
+                    status.set_label(
+                        f"Connected to Trilium v{info.get('appVersion', '?')}"
+                        + ("" if ok else " (keyring store failed)"))
+                    self._trilium_refresh()
+                    GLib.timeout_add(900, dialog.close)
+                return False
+            threading.Thread(target=work, daemon=True).start()
+        save.connect("clicked", on_save)
+        dialog.present(self)
 
     def new_note(self):
         self.flush_save()
