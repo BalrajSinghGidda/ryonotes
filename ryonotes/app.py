@@ -525,6 +525,7 @@ class Window(Adw.ApplicationWindow):
             self._graph_cache = None
             self._graph_degrees = None
             self._graph_energy = 999
+            self._graph_alpha = 1.0
             if self._graph_timer is None:
                 self._graph_timer = GLib.timeout_add(16, self._graph_tick)  # ~60fps
             self.graph_area.queue_draw()
@@ -698,12 +699,17 @@ class Window(Adw.ApplicationWindow):
         if not self.graph_area.get_visible():
             self._graph_timer = None
             return False
-        if getattr(self, "_graph_energy", 999) > 0.5 or self._graph_drag:
+        if getattr(self, "_graph_alpha", 1) > 0.01 or self._graph_drag:
             self._graph_step()
             self.graph_area.queue_draw()
         return True
 
     def _graph_step(self):
+        # d3-style alpha cooling: forces fade, layout freezes solid.
+        self._graph_alpha = getattr(self, "_graph_alpha", 1.0) * 0.985
+        if self._graph_drag:
+            self._graph_alpha = max(self._graph_alpha, 0.3)
+        alpha = self._graph_alpha
         import math
         notes, edges = self._graph_data()
         w = max(self.graph_area.get_width(), 400)
@@ -726,8 +732,8 @@ class Window(Adw.ApplicationWindow):
         for n in notes:
             if self._graph_drag == n.path:
                 continue
-            fx = (cx - pos[n.path][0]) * 0.006
-            fy = (cy - pos[n.path][1]) * 0.006
+            fx = (cx - pos[n.path][0]) * 0.006 * alpha
+            fy = (cy - pos[n.path][1]) * 0.006 * alpha
             gx, gy = int(pos[n.path][0] // cell), int(pos[n.path][1] // cell)
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
@@ -737,7 +743,7 @@ class Window(Adw.ApplicationWindow):
                         ddx = pos[n.path][0] - pos[m.path][0]
                         ddy = pos[n.path][1] - pos[m.path][1]
                         d2 = ddx * ddx + ddy * ddy + 40
-                        f = min(2600, 90000 / max(len(notes), 1)) / d2
+                        f = min(2600, 90000 / max(len(notes), 1)) / d2 * alpha
                         fx += ddx * f; fy += ddy * f
             vel[n.path][0] = (vel[n.path][0] + fx) * 0.55
             vel[n.path][1] = (vel[n.path][1] + fy) * 0.55
@@ -748,7 +754,7 @@ class Window(Adw.ApplicationWindow):
                 continue
             dx = pos[b][0] - pos[a][0]; dy = pos[b][1] - pos[a][1]
             d = max((dx * dx + dy * dy) ** 0.5, 1)
-            f = (d - 130) * 0.004
+            f = (d - 130) * 0.004 * alpha
             if self._graph_drag != a:
                 vel[a][0] += dx / d * f * d * 0.05
                 vel[a][1] += dy / d * f * d * 0.05
@@ -771,6 +777,7 @@ class Window(Adw.ApplicationWindow):
         for note, nx, ny in self._graph_nodes:
             if (x - nx) ** 2 + (y - ny) ** 2 < 22 ** 2:
                 self._graph_drag = note.path
+                self._graph_alpha = max(getattr(self, "_graph_alpha", 0), 0.3)
                 wx, wy = self._graph_pos[note.path]
                 self._graph_drag_start = (wx, wy)
                 return
