@@ -329,6 +329,8 @@ class Window(Adw.ApplicationWindow):
         self._graph_pan = [0.0, 0.0]
         self._graph_selected = None
         self._graph_panning = None
+        self._graph_kind = "tree"  # trilium: tree | link
+        self._trilium_graph = None
         scroll = Gtk.EventControllerScroll(
             flags=Gtk.EventControllerScrollFlags.VERTICAL)
         scroll.connect("scroll", self._graph_scroll)
@@ -340,6 +342,17 @@ class Window(Adw.ApplicationWindow):
         drag.connect("drag-end", self._graph_drag_end)
         self.graph_area.add_controller(drag)
         overlay.add_overlay(self.graph_area)
+        self.graph_kind_box = Gtk.Box(spacing=4)
+        self.graph_kind_box.set_halign(Gtk.Align.START)
+        self.graph_kind_box.set_valign(Gtk.Align.START)
+        self.graph_kind_box.set_margin_start(12)
+        self.graph_kind_box.set_margin_top(12)
+        for label, kind in (("樹 tree", "tree"), ("🔗 link", "link")):
+            b = Gtk.Button(label=label, css_classes=["ryo-mode-btn"])
+            b.connect("clicked", lambda *_a, k=kind: self._set_graph_kind(k))
+            self.graph_kind_box.append(b)
+        self.graph_kind_box.set_visible(False)
+        overlay.add_overlay(self.graph_kind_box)
         frame.append(overlay)
         return frame
 
@@ -501,6 +514,8 @@ class Window(Adw.ApplicationWindow):
         self._panes.set_visible(which == "editor")
         self.folder_scroll.set_visible(which == "folder")
         self.graph_area.set_visible(which == "graph")
+        self.graph_kind_box.set_visible(
+            which == "graph" and self.mode == "trilium")
         if which == "graph":
             self._graph_pos = {}
             self._graph_vel = {}
@@ -565,8 +580,7 @@ class Window(Adw.ApplicationWindow):
     def _graph_data_fresh(self):
         import re as _re, math
         if self.mode == "trilium":
-            notes = [n for n in self.vault.notes()
-                     if str(n.rel).startswith("trilium/")]
+            return self._fetch_trilium_graph()
         else:
             notes = [n for n in self.vault.notes()
                      if not str(n.rel).startswith("trilium/")]
@@ -582,6 +596,57 @@ class Window(Adw.ApplicationWindow):
     def _graph_drag_end(self, *_a):
         self._graph_drag = None
         self._graph_panning = None
+
+    def _set_graph_kind(self, kind):
+        self._graph_kind = kind
+        self._graph_cache = None
+        self._graph_pos = {}; self._graph_vel = {}
+        self._graph_zoom = 1.0; self._graph_pan = [0.0, 0.0]
+        self.status.set_label(f"graph · trilium {kind} map")
+        self.graph_area.queue_draw()
+
+    def _fetch_trilium_graph(self):
+        client = self._trilium_client()
+        if client is None:
+            return [], []
+        import re as _re
+        from collections import deque
+        class GNode:
+            pass
+        nodes, tree_edges, link_edges = {}, [], []
+        queue = deque(["root"])
+        seen = set()
+        while queue:
+            nid = queue.popleft()
+            if nid in seen:
+                continue
+            seen.add(nid)
+            try:
+                meta = client.note(nid)
+            except Exception:  # noqa: BLE001
+                continue
+            if nid != "root":
+                node = GNode()
+                node.path = nid
+                node.title = meta.get("title", nid)
+                node.meta = meta
+                nodes[nid] = node
+            for cid in meta.get("childNoteIds", []):
+                if nid != "root":
+                    tree_edges.append((nid, cid))
+                queue.append(cid)
+        if self._graph_kind == "link":
+            for nid, node in nodes.items():
+                try:
+                    html = client.content(nid)
+                except Exception:  # noqa: BLE001
+                    continue
+                for target in _re.findall(r"#root/([A-Za-z0-9_]+)", html):
+                    if target in nodes and target != nid:
+                        link_edges.append((nid, target))
+            return list(nodes.values()), link_edges
+        return list(nodes.values()), [(a, b) for a, b in tree_edges
+                                      if a in nodes and b in nodes]
 
     def _graph_to_screen(self, x, y):
         w = max(self.graph_area.get_width(), 400)
@@ -713,7 +778,12 @@ class Window(Adw.ApplicationWindow):
         for note, nx, ny in self._graph_nodes:
             if (x - nx) ** 2 + (y - ny) ** 2 < 20 ** 2:
                 if n_press >= 2:
-                    self.open_note(note)
+                    if self.mode == "trilium":
+                        self._trilium_select_pull(
+                            getattr(note, "meta", {"noteId": note.path,
+                                                   "title": note.title}))
+                    else:
+                        self.open_note(note)
                 else:
                     self._graph_selected = note.path
                     self.status.set_label(f"graph · {note.title} · double-click to open")
