@@ -55,7 +55,11 @@ class Window(Adw.ApplicationWindow):
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         root.append(self._topbar())
         split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True)
-        split.set_start_child(self._sidebar())
+        sidebar_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+        sidebar_scroll.set_child(self._sidebar())
+        split.set_start_child(sidebar_scroll)
         split.set_end_child(self._main())
         split.set_position(218)
         split.set_resize_start_child(False)
