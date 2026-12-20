@@ -894,7 +894,9 @@ class Window(Adw.ApplicationWindow):
                     state = _json.loads(state_path.read_text())
                 pulled = pushed = conflicts = 0
                 folder = DEFAULT_VAULT / "trilium"
-                for path in sorted(folder.glob("*.md")) if folder.exists() else []:
+                paths = [q for q in sorted(folder.glob("*.md"))
+                         if ".conflict-" not in q.name] if folder.exists() else []
+                for path in paths:
                     text = path.read_text(encoding="utf-8")
                     meta, body = trilium_mod.strip_frontmatter(text)
                     tid = meta.get("trilium_id")
