@@ -51,6 +51,8 @@ class Window(Adw.ApplicationWindow):
         self._collapsed_folders = set()
         self.mode = "local"
         self._trilium_selected = None  # (noteId, title)
+        self._sync_running = False
+        self._sync_timer = None
         self.view_mode = "edit"  # edit | split | preview
         self.draw_areas = []
         self.theme = ThemeWatcher(on_reload=self._queue_redraw)
@@ -74,6 +76,7 @@ class Window(Adw.ApplicationWindow):
         self.set_content(root)
         self._populate()
         self._trilium_refresh()
+        GLib.timeout_add_seconds(15, self._auto_sync_tick)
 
     # -- chrome ---------------------------------------------------------
     def _topbar(self):
@@ -525,6 +528,8 @@ class Window(Adw.ApplicationWindow):
         if text != disk:
             self.current_note.write(text)
             self._update_status("saved " + time.strftime("%H:%M:%S"))
+            if "trilium_id:" in text:
+                self._schedule_sync()
         self._disk_text = text
 
     def _update_status(self, state):
@@ -781,6 +786,19 @@ class Window(Adw.ApplicationWindow):
                 break
         return False
 
+    def _reload_current(self):
+        if self.current_note is None:
+            return
+        disk = self.current_note.read()
+        buf = self.editor.get_buffer()
+        cur = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        if disk != cur and cur == self._disk_text:
+            self.loading = True
+            buf.set_text(disk)
+            self.loading = False
+            self._disk_text = disk
+            self.refresh_preview()
+
     def _trilium_push(self):
         client = self._trilium_client()
         if client is None or self.current_note is None:
@@ -817,12 +835,30 @@ class Window(Adw.ApplicationWindow):
         self._trilium_refresh()
         return False
 
-    def _trilium_sync(self):
+    def _auto_sync_tick(self):
+        # Like the real Trilium client: poll, newest change wins via
+        # baseline hashes (local edit pushes, web/client edit pulls).
+        if self._trilium_client() is not None:
+            self._trilium_sync(quiet=True)
+        return True  # keep polling
+
+    def _schedule_sync(self):
+        if self._sync_timer is not None:
+            GLib.source_remove(self._sync_timer)
+        self._sync_timer = GLib.timeout_add_seconds(
+            3, lambda: (self._trilium_sync(quiet=True), False)[1])
+
+    def _trilium_sync(self, quiet=False):
+        if self._sync_running:
+            return
         client = self._trilium_client()
         if client is None:
-            self.trilium_status.set_label("— not connected")
+            if not quiet:
+                self.trilium_status.set_label("— not connected")
             return
-        self.trilium_status.set_label("— syncing…")
+        self._sync_running = True
+        if not quiet:
+            self.trilium_status.set_label("— syncing…")
         import threading, hashlib, json as _json, time as _time
         state_path = Path.home() / ".cache" / "ryonotes-sync.json"
         def work():
@@ -874,17 +910,25 @@ class Window(Adw.ApplicationWindow):
                 state_path.write_text(_json.dumps(state, indent=2))
                 msg = (f"— sync ✓ ↓{pulled} ↑{pushed}"
                        + (f" ⚠{conflicts} conflict" if conflicts else ""))
-                GLib.idle_add(self._trilium_after_sync, msg)
+                GLib.idle_add(self._trilium_after_sync, msg, quiet, pulled, pushed, conflicts)
             except Exception as e:  # noqa: BLE001
-                GLib.idle_add(lambda: self.trilium_status.set_label(
-                    f"— sync failed: {str(e)[:40]}"))
+                def failed():
+                    self._sync_running = False
+                    if not quiet:
+                        self.trilium_status.set_label(
+                            f"— sync failed: {str(e)[:40]}")
+                    return False
+                GLib.idle_add(failed)
         threading.Thread(target=work, daemon=True).start()
 
-    def _trilium_after_sync(self, msg):
-        self.trilium_status.set_label(msg)
-        self._populate()
-        if self.current_note is not None:
-            self.open_note(self.current_note)
+    def _trilium_after_sync(self, msg, quiet=False, pulled=0, pushed=0,
+                            conflicts=0):
+        self._sync_running = False
+        if not quiet or pulled or pushed or conflicts:
+            self.trilium_status.set_label(msg)
+        if pulled:
+            self._populate()
+            self._reload_current()
         return False
 
     def _trilium_connect_dialog(self):
