@@ -48,6 +48,7 @@ class Window(Adw.ApplicationWindow):
         self._disk_text = None
         self._note_monitor = None
         self.save_timer = None
+        self._collapsed_folders = set()
         self.view_mode = "edit"  # edit | split | preview
         self.draw_areas = []
         self.theme = ThemeWatcher(on_reload=self._queue_redraw)
@@ -306,13 +307,22 @@ class Window(Adw.ApplicationWindow):
                     if folder in seen_folders:
                         continue
                     seen_folders.add(folder)
+                    collapsed = folder in self._collapsed_folders
                     hrow = Gtk.ListBoxRow(css_classes=["ryo-folder-row"],
                                           selectable=False, activatable=False)
-                    hlabel = Gtk.Label(label=f"▾ {parts[depth]}/", xalign=0,
-                                       css_classes=["ryo-folder"])
-                    hlabel.set_margin_start(depth * 14)
-                    hrow.set_child(hlabel)
+                    hbtn = Gtk.Button(
+                        label=f"{'▸' if collapsed else '▾'} {parts[depth]}/",
+                        css_classes=["ryo-folder-btn"])
+                    hbtn.set_halign(Gtk.Align.START)
+                    hbtn.set_margin_start(depth * 14)
+                    hbtn.connect("clicked",
+                                 lambda *_a, f=folder: self._toggle_folder(f))
+                    hrow.set_child(hbtn)
                     self.listbox.append(hrow)
+            if not query and any(
+                    "/".join(parts[:d + 1]) in self._collapsed_folders
+                    for d in range(len(parts))):
+                continue
             row = Gtk.ListBoxRow(css_classes=["ryo-note-row"])
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             inner.set_margin_start(len(parts) * 14 if not query else 0)
@@ -345,6 +355,14 @@ class Window(Adw.ApplicationWindow):
         self.count_label.set_label(f"{len(self.notes)} · {total}")
         if self.current_note is None:
             self.status.set_label(f"{total} notes · {DEFAULT_VAULT} · Ctrl+N new")
+
+    def _toggle_folder(self, folder):
+        if folder in self._collapsed_folders:
+            self._collapsed_folders.discard(folder)
+        else:
+            self._collapsed_folders.add(folder)
+        select = self.current_note.path if self.current_note else None
+        self._populate(select=select)
 
     def _on_row(self, _box, row):
         if self._populating or row is None or not hasattr(row, "note"):
@@ -413,6 +431,7 @@ class Window(Adw.ApplicationWindow):
 
     def _autosave(self):
         self.save_timer = None
+        self._collapsed_folders = set()
         self.flush_save()
         return False
 

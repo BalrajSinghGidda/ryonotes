@@ -80,6 +80,12 @@ def css_for(p: dict) -> bytes:
     .ryo-folder-row {{ background: transparent; padding: 4px 10px 0 10px; }}
     .ryo-folder {{ font-family: monospace; font-size: 9pt; letter-spacing: 1px;
         color: {p['primary']}; }}
+    .ryo-folder-btn {{ background: transparent; border: none; box-shadow: none;
+        padding: 1px 4px; margin: 0; min-height: 0; min-width: 0;
+        font-family: monospace; font-size: 9pt; letter-spacing: 1px;
+        color: {p['primary']}; }}
+    .ryo-folder-btn:hover {{ background: {p['surfaceContainerLow']};
+        border-radius: 4px; }}
     .ryo-tree-toggle:hover {{ color: {p['primary']}; background: transparent; }}
     """.encode()
 
