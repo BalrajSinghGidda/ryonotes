@@ -864,6 +864,7 @@ class Window(Adw.ApplicationWindow):
     def _auto_sync_tick(self):
         # Like the real Trilium client: poll, newest change wins via
         # baseline hashes (local edit pushes, web/client edit pulls).
+        self._log(f"auto-sync tick running={self._sync_running}")
         if self._trilium_client() is not None:
             self._trilium_sync(quiet=True)
         return True  # keep polling
