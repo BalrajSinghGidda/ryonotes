@@ -48,8 +48,10 @@ class Window(Adw.ApplicationWindow):
         self._disk_text = None
         self._note_monitor = None
         self.save_timer = None
-        self._collapsed_folders = set()
-        self.mode = "local"
+        self._ui_state = self._load_ui_state()
+        self._collapsed_folders = set(self._ui_state.get("collapsed_folders", []))
+        self._trilium_expanded = set(self._ui_state.get("trilium_expanded", []))
+        self.mode = self._ui_state.get("mode", "local")
         self._trilium_selected = None  # (noteId, title)
         self._sync_running = False
         self._sync_timer = None
@@ -64,8 +66,11 @@ class Window(Adw.ApplicationWindow):
             hscrollbar_policy=Gtk.PolicyType.NEVER,
             vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
         sidebar_scroll.set_child(self._sidebar())
+        self._sidebar_scroll = sidebar_scroll
+        sidebar_scroll.set_visible(self._ui_state.get("sidebar", True))
         split.set_start_child(sidebar_scroll)
         split.set_end_child(self._main())
+        self._split = split
         split.set_position(218)
         split.set_resize_start_child(False)
         split.set_shrink_start_child(False)
@@ -75,6 +80,8 @@ class Window(Adw.ApplicationWindow):
         root.append(self._footer())
         self.set_content(root)
         self._populate()
+        if self.mode == "trilium":
+            self._set_mode("trilium")
         self._trilium_refresh()
         GLib.timeout_add_seconds(15, self._auto_sync_tick)
 
@@ -92,6 +99,11 @@ class Window(Adw.ApplicationWindow):
                                     css_classes=["ryo-path"])
         bar.append(self.path_label)
         bar.append(Gtk.Box(hexpand=True))
+        side_btn = Gtk.Button(icon_name="sidebar-show-symbolic",
+                              css_classes=["flat"],
+                              tooltip_text="Toggle sidebar (Ctrl+\\)")
+        side_btn.connect("clicked", lambda *_: self.toggle_sidebar())
+        bar.append(side_btn)
         new_btn = Gtk.Button(icon_name="list-add-symbolic", css_classes=["flat"],
                              tooltip_text="New note (Ctrl+N)")
         new_btn.connect("clicked", lambda *_: self._new_note_dispatch())
@@ -202,6 +214,33 @@ class Window(Adw.ApplicationWindow):
         box.append(foot)
         return box
 
+    def _load_ui_state(self):
+        import json as _json
+        path = Path.home() / ".config" / "ryonotes" / "ui-state.json"
+        try:
+            return _json.loads(path.read_text())
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _save_ui_state(self):
+        import json as _json
+        path = Path.home() / ".config" / "ryonotes" / "ui-state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_json.dumps({
+            "collapsed_folders": sorted(self._collapsed_folders),
+            "trilium_expanded": sorted(self._trilium_expanded),
+            "sidebar": self._sidebar_scroll.get_visible()
+            if hasattr(self, "_sidebar_scroll") else True,
+            "mode": self.mode,
+        }, indent=2))
+
+    def toggle_sidebar(self):
+        visible = not self._sidebar_scroll.get_visible()
+        self._sidebar_scroll.set_visible(visible)
+        if visible:
+            self._split.set_position(218)
+        self._save_ui_state()
+
     def _set_mode(self, mode):
         self.mode = mode
         self.mode_local_btn.set_active(mode == "local")
@@ -211,6 +250,7 @@ class Window(Adw.ApplicationWindow):
         self.search.set_visible(mode == "local")
         if mode == "trilium":
             self._trilium_refresh()
+        self._save_ui_state()
 
     def _main(self):
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
@@ -405,6 +445,7 @@ class Window(Adw.ApplicationWindow):
             self._collapsed_folders.discard(folder)
         else:
             self._collapsed_folders.add(folder)
+        self._save_ui_state()
         select = self.current_note.path if self.current_note else None
         self._populate(select=select)
 
@@ -692,9 +733,13 @@ class Window(Adw.ApplicationWindow):
             if kids_box.get_visible():
                 kids_box.set_visible(False)
                 toggle.set_label("▸")
+                self._trilium_expanded.discard(meta["noteId"])
+                self._save_ui_state()
                 return
             kids_box.set_visible(True)
             toggle.set_label("▾")
+            self._trilium_expanded.add(meta["noteId"])
+            self._save_ui_state()
             if state["loaded"]:
                 return
             state["loaded"] = True
@@ -715,6 +760,8 @@ class Window(Adw.ApplicationWindow):
             threading.Thread(target=work, daemon=True).start()
         toggle.connect("clicked", on_toggle)
         parent_box.append(row)
+        if has_kids and meta["noteId"] in self._trilium_expanded:
+            on_toggle()  # restore traversal from last session
 
     def _trilium_select_pull(self, meta):
         self._trilium_selected = (meta["noteId"], meta.get("title", ""))
@@ -1097,7 +1144,8 @@ class App(Adw.Application):
                           ("<Control>e", win.cycle_view),
                           ("<Control>Delete", win.delete_note),
                           ("<Control>s", win.flush_save),
-                          ("<Control>d", win.open_daily)):
+                          ("<Control>d", win.open_daily),
+                          ("<Control>backslash", win.toggle_sidebar)):
             action = Gio.SimpleAction.new(accel, None)
             action.connect("activate", lambda *_a, f=fn: f())
             self.add_action(action)
