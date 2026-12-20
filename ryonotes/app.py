@@ -343,6 +343,7 @@ class Window(Adw.ApplicationWindow):
             disk = self.current_note.read()
         except OSError:
             return
+        self._log(f"monitor disk={len(disk)} base={len(self._disk_text or '')}")
         if disk == self._disk_text:
             return
         buf = self.editor.get_buffer()
@@ -374,12 +375,21 @@ class Window(Adw.ApplicationWindow):
         self.flush_save()
         return False
 
+    def _log(self, msg):
+        try:
+            with open(Path.home() / ".cache" / "ryonotes-main.log", "a") as fh:
+                fh.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+        except OSError:
+            pass
+
     def flush_save(self):
         if self.current_note is None:
             return
         buf = self.editor.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
         disk = self.current_note.read()
+        self._log(f"flush {self.current_note.rel} buf={len(text)} disk={len(disk)} base={len(self._disk_text or '')} buf==base={text == self._disk_text} disk==base={disk == self._disk_text}")
+        self._log(f"flush note={self.current_note.rel} buf={len(text)} disk={len(disk)} base={len(self._disk_text or '')} buf==base={text == self._disk_text} disk==base={disk == self._disk_text}")
         if self._disk_text is not None and text == self._disk_text and disk != text:
             self.loading = True
             buf.set_text(disk)
