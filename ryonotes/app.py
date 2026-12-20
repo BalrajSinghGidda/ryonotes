@@ -150,8 +150,17 @@ class Window(Adw.ApplicationWindow):
         self.trilium_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         box.append(self.trilium_box)
         tbtn = Gtk.Button(label="Connect Trilium…", css_classes=["ryo-link-btn"])
+        tbtn.set_halign(Gtk.Align.START)
         tbtn.connect("clicked", lambda *_: self._trilium_connect_dialog())
         box.append(tbtn)
+        pbtn = Gtk.Button(label="⇪ Push current note", css_classes=["ryo-link-btn"])
+        pbtn.set_halign(Gtk.Align.START)
+        pbtn.connect("clicked", lambda *_: self._trilium_push())
+        box.append(pbtn)
+        sbtn = Gtk.Button(label="⇅ Sync trilium/ notes", css_classes=["ryo-link-btn"])
+        sbtn.set_halign(Gtk.Align.START)
+        sbtn.connect("clicked", lambda *_: self._trilium_sync())
+        box.append(sbtn)
         box.append(Gtk.Box(vexpand=True))
         foot = Gtk.Box(spacing=8)
         foot.append(Gtk.Label(label="Notes", css_classes=["ryo-note-sub"]))
@@ -624,6 +633,112 @@ class Window(Adw.ApplicationWindow):
             if note.path == path:
                 self.open_note(note)
                 break
+        return False
+
+    def _trilium_push(self):
+        client = self._trilium_client()
+        if client is None or self.current_note is None:
+            self.trilium_status.set_label("— connect + open a note first")
+            return
+        self.flush_save()
+        note = self.current_note
+        text = note.read()
+        import threading
+        def work():
+            try:
+                meta, body = trilium_mod.strip_frontmatter(text)
+                html = trilium_mod.md_to_html(body)
+                tid = meta.get("trilium_id")
+                if tid:
+                    client.put_content(tid, html)
+                    msg = "— pushed ✓"
+                else:
+                    created = client.create_note(
+                        "root", note.title, html)
+                    tid = created["note"]["noteId"]
+                    note.write(f"---\ntrilium_id: {tid}\n---\n\n" + body)
+                    msg = "— created in Trilium ✓"
+                GLib.idle_add(self._trilium_after_push, msg, note)
+            except Exception as e:  # noqa: BLE001
+                GLib.idle_add(lambda: self.trilium_status.set_label(
+                    f"— push failed: {str(e)[:40]}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _trilium_after_push(self, msg, note):
+        self.trilium_status.set_label(msg)
+        if self.current_note is not None and self.current_note.path == note.path:
+            self.open_note(note)
+        self._trilium_refresh()
+        return False
+
+    def _trilium_sync(self):
+        client = self._trilium_client()
+        if client is None:
+            self.trilium_status.set_label("— not connected")
+            return
+        self.trilium_status.set_label("— syncing…")
+        import threading, hashlib, json as _json, time as _time
+        state_path = Path.home() / ".cache" / "ryonotes-sync.json"
+        def work():
+            try:
+                state = {}
+                if state_path.exists():
+                    state = _json.loads(state_path.read_text())
+                pulled = pushed = conflicts = 0
+                folder = DEFAULT_VAULT / "trilium"
+                for path in sorted(folder.glob("*.md")) if folder.exists() else []:
+                    text = path.read_text(encoding="utf-8")
+                    meta, body = trilium_mod.strip_frontmatter(text)
+                    tid = meta.get("trilium_id")
+                    if not tid:
+                        continue
+                    local_hash = hashlib.sha256(body.encode()).hexdigest()
+                    remote_md = trilium_mod.html_to_md(client.content(tid))
+                    remote_hash = hashlib.sha256(remote_md.encode()).hexdigest()
+                    prev = state.get(tid, {})
+                    local_changed = prev.get("local") not in (None, local_hash)
+                    remote_changed = prev.get("remote") not in (None, remote_hash)
+                    if local_changed and remote_changed:
+                        stamp = _time.strftime("%Y%m%d-%H%M%S")
+                        conflict = path.with_name(
+                            f"{path.stem}.conflict-{stamp}.md")
+                        conflict.write_text(text, encoding="utf-8")
+                        path.write_text(
+                            f"---\ntrilium_id: {tid}\n---\n\n{remote_md}",
+                            encoding="utf-8")
+                        conflicts += 1
+                    elif remote_changed:
+                        path.write_text(
+                            f"---\ntrilium_id: {tid}\n---\n\n{remote_md}",
+                            encoding="utf-8")
+                        pulled += 1
+                    elif local_changed:
+                        client.put_content(tid, trilium_mod.md_to_html(body))
+                        pushed += 1
+                    # refresh hashes after any transfer
+                    body_now = trilium_mod.strip_frontmatter(
+                        path.read_text(encoding="utf-8"))[1]
+                    state[tid] = {
+                        "local": hashlib.sha256(body_now.encode()).hexdigest(),
+                        "remote": hashlib.sha256(
+                            trilium_mod.html_to_md(
+                                client.content(tid)).encode()).hexdigest(),
+                    }
+                state_path.parent.mkdir(parents=True, exist_ok=True)
+                state_path.write_text(_json.dumps(state, indent=2))
+                msg = (f"— sync ✓ ↓{pulled} ↑{pushed}"
+                       + (f" ⚠{conflicts} conflict" if conflicts else ""))
+                GLib.idle_add(self._trilium_after_sync, msg)
+            except Exception as e:  # noqa: BLE001
+                GLib.idle_add(lambda: self.trilium_status.set_label(
+                    f"— sync failed: {str(e)[:40]}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _trilium_after_sync(self, msg):
+        self.trilium_status.set_label(msg)
+        self._populate()
+        if self.current_note is not None:
+            self.open_note(self.current_note)
         return False
 
     def _trilium_connect_dialog(self):
