@@ -707,7 +707,7 @@ class Window(Adw.ApplicationWindow):
         for i, n in enumerate(notes):
             if n.path not in self._graph_pos:
                 a = 2 * math.pi * i / max(len(notes), 1)
-                r = min(w, h) / 3
+                r = min(w, h) / 3 if len(notes) < 40 else min(w, h) / 2.4
                 self._graph_pos[n.path] = [cx + r * math.cos(a),
                                            cy + r * math.sin(a)]
                 self._graph_vel[n.path] = [0.0, 0.0]
@@ -715,15 +715,15 @@ class Window(Adw.ApplicationWindow):
         for n in notes:
             if self._graph_drag == n.path:
                 continue
-            fx = (cx - pos[n.path][0]) * 0.002
-            fy = (cy - pos[n.path][1]) * 0.002
+            fx = (cx - pos[n.path][0]) * 0.006
+            fy = (cy - pos[n.path][1]) * 0.006
             for m in notes:
                 if m.path == n.path:
                     continue
                 dx = pos[n.path][0] - pos[m.path][0]
                 dy = pos[n.path][1] - pos[m.path][1]
                 d2 = dx * dx + dy * dy + 40
-                f = 2600 / d2
+                f = min(2600, 90000 / max(len(notes), 1)) / d2
                 fx += dx * f; fy += dy * f
             vel[n.path][0] = (vel[n.path][0] + fx) * 0.82
             vel[n.path][1] = (vel[n.path][1] + fy) * 0.82
@@ -742,8 +742,10 @@ class Window(Adw.ApplicationWindow):
         for n in notes:
             if self._graph_drag == n.path:
                 continue
-            pos[n.path][0] += vel[n.path][0]
-            pos[n.path][1] += vel[n.path][1]
+            vel[n.path][0] = max(-8, min(8, vel[n.path][0]))
+            vel[n.path][1] = max(-8, min(8, vel[n.path][1]))
+            pos[n.path][0] = max(30, min(w - 30, pos[n.path][0] + vel[n.path][0]))
+            pos[n.path][1] = max(30, min(h - 30, pos[n.path][1] + vel[n.path][1]))
 
     def _graph_drag_begin(self, _g, x, y):
         for note, nx, ny in self._graph_nodes:
