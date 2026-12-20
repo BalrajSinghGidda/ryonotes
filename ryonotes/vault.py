@@ -39,12 +39,14 @@ class LocalVault:
     def recent(self, limit: int = 3) -> list[Note]:
         return sorted(self.notes(), key=lambda n: n.mtime, reverse=True)[:limit]
 
-    def create(self, title: str = "Untitled") -> Note:
+    def create(self, title: str = "Untitled", folder=None) -> Note:
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "untitled"
-        path = self.root / f"{slug}.md"
+        base = self.root / folder if folder else self.root
+        base.mkdir(parents=True, exist_ok=True)
+        path = base / f"{slug}.md"
         i = 2
         while path.exists():
-            path = self.root / f"{slug}-{i}.md"
+            path = base / f"{slug}-{i}.md"
             i += 1
         path.write_text(f"# {title}\n\n", encoding="utf-8")
         return Note(path, self.root)

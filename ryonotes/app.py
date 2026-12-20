@@ -91,6 +91,11 @@ class Window(Adw.ApplicationWindow):
                              tooltip_text="New note (Ctrl+N)")
         new_btn.connect("clicked", lambda *_: self.new_note())
         bar.append(new_btn)
+        folder_btn = Gtk.Button(icon_name="folder-new-symbolic",
+                                css_classes=["flat"],
+                                tooltip_text="New folder here (Ctrl+Shift+N)")
+        folder_btn.connect("clicked", lambda *_: self.new_folder())
+        bar.append(folder_btn)
         self.view_btn = Gtk.Button(icon_name="view-dual-symbolic",
                                    css_classes=["flat"],
                                    tooltip_text="Edit / split / preview (Ctrl+E)")
@@ -828,12 +833,51 @@ class Window(Adw.ApplicationWindow):
         save.connect("clicked", on_save)
         dialog.present(self)
 
+    def _current_folder(self):
+        if self.current_note is None:
+            return None
+        parent = self.current_note.path.parent
+        rel = parent.relative_to(DEFAULT_VAULT)
+        return None if str(rel) == "." else rel
+
     def new_note(self):
         self.flush_save()
-        note = self.vault.create("Untitled")
+        note = self.vault.create("Untitled", folder=self._current_folder())
         self._populate(select=note.path)
         self.open_note(note)
         self.editor.grab_focus()
+
+    def new_folder(self):
+        dialog = Adw.Dialog(title="New folder", content_width=360)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(16); box.set_margin_bottom(16)
+        box.set_margin_start(16); box.set_margin_end(16)
+        where = self._current_folder()
+        box.append(Gtk.Label(
+            label=f"Created inside: {where or 'vault root'}", xalign=0))
+        entry = Gtk.Entry(placeholder_text="Folder name")
+        create = Gtk.Button(label="Create folder + note",
+                            css_classes=["suggested-action"])
+        box.append(entry); box.append(create)
+        dialog.set_child(box)
+        def on_create(*_a):
+            import re as _re
+            name = _re.sub(r"[^a-z0-9]+", "-",
+                           entry.get_text().strip().lower()).strip("-")
+            if not name:
+                return
+            folder = (where / name) if where else Path(name)
+            self.flush_save()
+            note = self.vault.create("Untitled", folder=folder)
+            self._collapsed_folders.discard(str(folder))
+            dialog.close()
+            self._populate(select=note.path)
+            self.open_note(note)
+            self.editor.grab_focus()
+        create.connect("clicked", on_create)
+        entry.connect("activate", on_create)
+        dialog.present(self)
+        entry.grab_focus()
 
     def delete_note(self):
         if self.current_note is None:
@@ -859,6 +903,7 @@ class App(Adw.Application):
         win = self.props.active_window or Window(self)
         win.present()
         for accel, fn in (("<Control>n", win.new_note),
+                          ("<Control><Shift>n", win.new_folder),
                           ("<Control>e", win.cycle_view),
                           ("<Control>Delete", win.delete_note),
                           ("<Control>s", win.flush_save),
