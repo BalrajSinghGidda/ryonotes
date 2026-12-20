@@ -261,8 +261,6 @@ class Window(Adw.ApplicationWindow):
             self._populate_inner(select)
         finally:
             self._populating = False
-        self._disk_text = None
-        self._note_monitor = None
 
     def _populate_inner(self, select=None):
         while (row := self.listbox.get_row_at_index(0)) is not None:
@@ -318,9 +316,6 @@ class Window(Adw.ApplicationWindow):
         self.editor.get_buffer().set_text(self._disk_text)
         self.loading = False
         self._watch_note(note)
-        self._populating = False
-        self._disk_text = None
-        self._note_monitor = None
         self.path_label.set_label(f"🗀  {note.path}")
         self._update_status("opened")
         self._populate(select=note.path)
@@ -390,6 +385,16 @@ class Window(Adw.ApplicationWindow):
         disk = self.current_note.read()
         self._log(f"flush {self.current_note.rel} buf={len(text)} disk={len(disk)} base={len(self._disk_text or '')} buf==base={text == self._disk_text} disk==base={disk == self._disk_text}")
         self._log(f"flush note={self.current_note.rel} buf={len(text)} disk={len(disk)} base={len(self._disk_text or '')} buf==base={text == self._disk_text} disk==base={disk == self._disk_text}")
+        if self._disk_text is None and disk != text:
+            # Unknown base: disk wins, stash buffer, never clobber.
+            stash = Path.home() / ".cache" / f"ryonotes-conflict-{int(time.time())}.md"
+            stash.write_text(text, encoding="utf-8")
+            self._log(f"guard: unknown base, stashed buffer to {stash}")
+            self.loading = True
+            buf.set_text(disk)
+            self.loading = False
+            self._disk_text = disk
+            return
         if self._disk_text is not None and text == self._disk_text and disk != text:
             self.loading = True
             buf.set_text(disk)
@@ -506,8 +511,6 @@ class Window(Adw.ApplicationWindow):
         self.editor.get_buffer().set_text(SAMPLE)
         self.loading = False
         self._populating = False
-        self._disk_text = None
-        self._note_monitor = None
         self.path_label.set_label(f"🗀  {DEFAULT_VAULT}")
         self._populate()
         self._queue_redraw()
