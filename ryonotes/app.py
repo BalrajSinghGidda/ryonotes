@@ -330,7 +330,7 @@ class Window(Adw.ApplicationWindow):
         query = self.search.get_text() if hasattr(self, "search") else ""
         # Trilium pulls live in trilium/ but belong to Trilium mode only.
         self.notes = [n for n in self.vault.search(query)
-                      if not n.rel.startswith("trilium/")]
+                      if not str(n.rel).startswith("trilium/")]
         # Folder-tree order: root notes first, then each folder's notes
         # under a folder header, indented by depth. Flat while searching.
         ordered = sorted(self.notes,
@@ -377,7 +377,7 @@ class Window(Adw.ApplicationWindow):
         while (child := self.recent_box.get_first_child()) is not None:
             self.recent_box.remove(child)
         for note in [n for n in self.vault.recent(10)
-                     if not n.rel.startswith("trilium/")][:3]:
+                     if not str(n.rel).startswith("trilium/")][:3]:
             btn = Gtk.Button(label=f"— {note.title}", css_classes=["flat", "ryo-recent"],
                              halign=Gtk.Align.START)
             btn.connect("clicked", lambda _b, n=note: self.open_note(n))
