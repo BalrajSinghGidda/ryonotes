@@ -86,6 +86,11 @@ class Window(Adw.ApplicationWindow):
                                    tooltip_text="Edit / split / preview (Ctrl+E)")
         self.view_btn.connect("clicked", lambda *_: self.cycle_view())
         bar.append(self.view_btn)
+        daily_btn = Gtk.Button(icon_name="x-office-calendar-symbolic",
+                               css_classes=["flat"],
+                               tooltip_text="Today's daily note (Ctrl+D)")
+        daily_btn.connect("clicked", lambda *_: self.open_daily())
+        bar.append(daily_btn)
         del_btn = Gtk.Button(icon_name="user-trash-symbolic", css_classes=["flat"],
                              tooltip_text="Move note to trash (Ctrl+Delete)")
         del_btn.connect("clicked", lambda *_: self.delete_note())
@@ -119,7 +124,13 @@ class Window(Adw.ApplicationWindow):
         box.append(self._section("02", "RECENT", "近"))
         self.recent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         box.append(self.recent_box)
-        box.append(self._section("03", "VAULT", "蔵"))
+        box.append(self._section("03", "TAGS", "札"))
+        self.tags_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.append(self.tags_box)
+        box.append(self._section("04", "BACKLINKS", "戻"))
+        self.backlinks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.append(self.backlinks_box)
+        box.append(self._section("05", "VAULT", "蔵"))
         self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
                                      xalign=0, css_classes=["ryo-note-sub"])
         box.append(self.vault_label)
@@ -155,6 +166,9 @@ class Window(Adw.ApplicationWindow):
                                     left_margin=44, right_margin=44,
                                     top_margin=28, bottom_margin=28,
                                     css_classes=["ryo-editor"])
+        click = Gtk.GestureClick()
+        click.connect("released", self._preview_clicked)
+        self.preview.add_controller(click)
         self.edit_scroll = Gtk.ScrolledWindow(child=self.editor, hexpand=True)
         self.preview_scroll = Gtk.ScrolledWindow(child=self.preview, hexpand=True)
         self.preview_scroll.set_visible(False)
@@ -260,6 +274,15 @@ class Window(Adw.ApplicationWindow):
                              halign=Gtk.Align.START)
             btn.connect("clicked", lambda _b, n=note: self.open_note(n))
             self.recent_box.append(btn)
+        self._fill_link_box(self.tags_box,
+                            [(f"# {tag}  ({len(ns)})", lambda t=tag: self._filter_tag(t))
+                             for tag, ns in self.vault.tags().items()],
+                            "— no tags yet")
+        backs = self.vault.backlinks(self.current_note) if self.current_note else []
+        self._fill_link_box(self.backlinks_box,
+                            [(f"— {n.title}", lambda n=n: self.open_note(n))
+                             for n in backs],
+                            "— nothing links here")
         total = len(self.vault.notes())
         self.count_label.set_label(f"{len(self.notes)} · {total}")
         if self.current_note is None:
@@ -278,6 +301,7 @@ class Window(Adw.ApplicationWindow):
         self.loading = False
         self.path_label.set_label(f"🗀  {note.path}")
         self._update_status("opened")
+        self._populate(select=note.path)
         self.refresh_preview()
         self._queue_redraw()
 
@@ -328,6 +352,56 @@ class Window(Adw.ApplicationWindow):
         self.refresh_preview()
         self._update_status(f"view: {self.view_mode}")
 
+    def _fill_link_box(self, box, items, empty_label):
+        while (child := box.get_first_child()) is not None:
+            box.remove(child)
+        if not items:
+            box.append(Gtk.Label(label=empty_label, xalign=0,
+                                 css_classes=["ryo-note-sub"]))
+            return
+        for label, fn in items:
+            btn = Gtk.Button(label=label, css_classes=["flat", "ryo-recent"],
+                             halign=Gtk.Align.START)
+            btn.connect("clicked", lambda _b, f=fn: f())
+            box.append(btn)
+
+    def _filter_tag(self, tag):
+        self.search.set_text(f"#{tag}")
+
+    def open_daily(self):
+        self.flush_save()
+        note = self.vault.daily()
+        self._populate(select=note.path)
+        self.open_note(note)
+        self.editor.grab_focus()
+
+    def follow_link(self, name):
+        self.flush_save()
+        note = self.vault.open_or_create(name)
+        self._populate(select=note.path)
+        self.open_note(note)
+
+    def _preview_clicked(self, gesture, _n, x, y):
+        bx, by = self.preview.window_to_buffer_coords(
+            Gtk.TextWindowType.WIDGET, int(x), int(y))
+        ok, it = self.preview.get_iter_at_location(bx, by)
+        if not ok:
+            return
+        if any(t.get_property("name") == "link" for t in it.get_tags()):
+            start = it.copy()
+            while not start.starts_line() and any(
+                    t.get_property("name") == "link" for t in start.get_tags()):
+                start.backward_char()
+            if not any(t.get_property("name") == "link" for t in start.get_tags()):
+                start.forward_char()
+            end = it.copy()
+            while not end.ends_line() and any(
+                    t.get_property("name") == "link" for t in end.get_tags()):
+                end.forward_char()
+            name = self.preview.get_buffer().get_text(start, end, False).strip()
+            if name:
+                self.follow_link(name)
+
     def new_note(self):
         self.flush_save()
         note = self.vault.create("Untitled")
@@ -360,7 +434,8 @@ class App(Adw.Application):
         for accel, fn in (("<Control>n", win.new_note),
                           ("<Control>e", win.cycle_view),
                           ("<Control>Delete", win.delete_note),
-                          ("<Control>s", win.flush_save)):
+                          ("<Control>s", win.flush_save),
+                          ("<Control>d", win.open_daily)):
             action = Gio.SimpleAction.new(accel, None)
             action.connect("activate", lambda *_a, f=fn: f())
             self.add_action(action)
