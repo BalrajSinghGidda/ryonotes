@@ -542,15 +542,58 @@ class Window(Adw.ApplicationWindow):
         self.trilium_status.set_label(
             f"— connected · v{info.get('appVersion', '?')}")
         for kid in kids:
-            if kid.get("type") not in ("text", "code", "book"):
-                continue
-            btn = Gtk.Button(label=f"— {kid.get('title', 'untitled')}",
-                             css_classes=["ryo-link-btn"])
-            btn.set_halign(Gtk.Align.START)
-            btn.connect("clicked",
-                        lambda *_a, k=kid: self._trilium_pull(k))
-            self.trilium_box.append(btn)
+            self._trilium_row(self.trilium_box, kid, depth=0)
         return False
+
+    def _trilium_row(self, parent_box, meta, depth):
+        if meta.get("type") not in ("text", "code", "book"):
+            return
+        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        row.set_margin_start(depth * 14)
+        head = Gtk.Box(spacing=2)
+        has_kids = bool(meta.get("childNoteIds"))
+        toggle = Gtk.Button(label="▸" if has_kids else "·",
+                            css_classes=["ryo-link-btn"])
+        title = Gtk.Button(label=f"— {meta.get('title', 'untitled')}",
+                           css_classes=["ryo-link-btn"])
+        title.set_halign(Gtk.Align.START)
+        title.connect("clicked", lambda *_a, k=meta: self._trilium_pull(k))
+        head.append(toggle)
+        head.append(title)
+        row.append(head)
+        kids_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        kids_box.set_visible(False)
+        row.append(kids_box)
+        state = {"loaded": False}
+        def on_toggle(*_a):
+            if not has_kids:
+                return
+            if kids_box.get_visible():
+                kids_box.set_visible(False)
+                toggle.set_label("▸")
+                return
+            kids_box.set_visible(True)
+            toggle.set_label("▾")
+            if state["loaded"]:
+                return
+            state["loaded"] = True
+            client = self._trilium_client()
+            if client is None:
+                return
+            import threading
+            def work():
+                try:
+                    kids = client.children(meta["noteId"])
+                    GLib.idle_add(show_kids, kids)
+                except Exception:  # noqa: BLE001
+                    state["loaded"] = False
+            def show_kids(kids):
+                for kid in kids:
+                    self._trilium_row(kids_box, kid, depth + 1)
+                return False
+            threading.Thread(target=work, daemon=True).start()
+        toggle.connect("clicked", on_toggle)
+        parent_box.append(row)
 
     def _trilium_pull(self, meta):
         client = self._trilium_client()
