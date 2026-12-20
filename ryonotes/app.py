@@ -706,9 +706,9 @@ class Window(Adw.ApplicationWindow):
 
     def _graph_step(self):
         # d3-style alpha cooling: forces fade, layout freezes solid.
-        self._graph_alpha = getattr(self, "_graph_alpha", 1.0) * 0.985
+        self._graph_alpha = getattr(self, "_graph_alpha", 1.0) * 0.96
         if self._graph_drag:
-            self._graph_alpha = max(self._graph_alpha, 0.3)
+            self._graph_alpha = max(self._graph_alpha, 0.08)
         alpha = self._graph_alpha
         import math
         notes, edges = self._graph_data()
@@ -777,7 +777,7 @@ class Window(Adw.ApplicationWindow):
         for note, nx, ny in self._graph_nodes:
             if (x - nx) ** 2 + (y - ny) ** 2 < 22 ** 2:
                 self._graph_drag = note.path
-                self._graph_alpha = max(getattr(self, "_graph_alpha", 0), 0.3)
+                self._graph_alpha = max(getattr(self, "_graph_alpha", 0), 0.08)
                 wx, wy = self._graph_pos[note.path]
                 self._graph_drag_start = (wx, wy)
                 return
