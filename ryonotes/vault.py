@@ -73,7 +73,7 @@ class LocalVault:
         return hits
 
 WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
-TAG = re.compile(r"(?<![\w#])#([A-Za-z][\w/-]*)")
+TAG = re.compile(r"(?<![\w#(/])#([A-Za-z][\w/-]*)")
 
 
 def _norm(name: str) -> str:

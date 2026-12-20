@@ -124,8 +124,9 @@ class _HtmlToMd(HTMLParser):
             self.out.append("\n")
         elif tag == "a":
             href = dict(attrs).get("href", "")
-            self.out.append("[")
             self._href = href
+            self._link_start = len(self.out)
+            self.out.append("[")
 
     def handle_endtag(self, tag):
         if self.stack and self.stack[-1] == tag:
@@ -139,7 +140,14 @@ class _HtmlToMd(HTMLParser):
         elif tag == "pre":
             self.out.append("\n```\n")
         elif tag == "a":
-            self.out.append(f"]({getattr(self, '_href', '')})")
+            href = getattr(self, "_href", "")
+            if href.startswith("#root/"):
+                # Trilium internal link -> wikilink [[Title]]
+                title = "".join(self.out[self._link_start + 1:])
+                del self.out[self._link_start:]
+                self.out.append(f"[[{title.strip()}]]")
+            else:
+                self.out.append(f"]({href})")
         elif tag in self.BLOCKS:
             self.out.append("\n")
 
