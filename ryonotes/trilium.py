@@ -160,6 +160,9 @@ def html_to_md(html: str) -> str:
     parser.feed(html or "")
     text = "".join(parser.out)
     text = re.sub(r"\n{3,}", "\n\n", text)
+    # A bullet whose text itself starts with "- " (typed on the web)
+    # must not gain another dash every round-trip.
+    text = re.sub(r"(?m)^(- )+", "- ", text)
     return text.strip() + "\n"
 
 
