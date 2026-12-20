@@ -84,6 +84,14 @@ def css_for(p: dict) -> bytes:
         padding: 1px 4px; margin: 0; min-height: 0; min-width: 0;
         font-family: monospace; font-size: 9pt; letter-spacing: 1px;
         color: {p['primary']}; }}
+    .ryo-mode-row {{ margin-bottom: 4px; }}
+    .ryo-mode-btn {{ background: transparent; border: 1px solid {p['outlineVariant']};
+        box-shadow: none; padding: 4px 10px; min-height: 0;
+        font-family: monospace; font-size: 9pt; letter-spacing: 1px;
+        color: {p['onSurfaceVariant']}; border-radius: 4px; }}
+    .ryo-mode-btn:checked {{ background: {p['surfaceContainerHighest']};
+        color: {p['primary']}; border-color: {p['primary']}; }}
+    .ryo-mode-btn:hover {{ background: {p['surfaceContainerLow']}; }}
     .ryo-folder-btn:hover {{ background: {p['surfaceContainerLow']};
         border-radius: 4px; }}
     .ryo-tree-toggle:hover {{ color: {p['primary']}; background: transparent; }}

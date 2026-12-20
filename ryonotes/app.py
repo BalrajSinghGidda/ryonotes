@@ -49,6 +49,7 @@ class Window(Adw.ApplicationWindow):
         self._note_monitor = None
         self.save_timer = None
         self._collapsed_folders = set()
+        self.mode = "local"
         self.view_mode = "edit"  # edit | split | preview
         self.draw_areas = []
         self.theme = ThemeWatcher(on_reload=self._queue_redraw)
@@ -127,46 +128,67 @@ class Window(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                       css_classes=["ryo-sidebar"])
         box.set_size_request(218, -1)
+        # Mode toggle: local vault vs Trilium, separate trees.
+        mode_row = Gtk.Box(spacing=4, css_classes=["ryo-mode-row"])
+        self.mode_local_btn = Gtk.ToggleButton(
+            label="力 LOCAL", active=True, css_classes=["ryo-mode-btn"])
+        self.mode_trilium_btn = Gtk.ToggleButton(
+            label="樹 TRILIUM", css_classes=["ryo-mode-btn"])
+        self.mode_local_btn.connect(
+            "toggled", lambda b: b.get_active() and self._set_mode("local"))
+        self.mode_trilium_btn.connect(
+            "toggled", lambda b: b.get_active() and self._set_mode("trilium"))
+        mode_row.append(self.mode_local_btn)
+        mode_row.append(self.mode_trilium_btn)
+        box.append(mode_row)
         self.search = Gtk.SearchEntry(placeholder_text="Search notes   /",
                                       css_classes=["ryo-search"])
         self.search.connect("search-changed", lambda *_: self._populate())
         box.append(self.search)
-        box.append(self._section("01", "NOTES", "記"))
+
+        # Local mode sections 01-05
+        self.local_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.local_box.append(self._section("01", "NOTES", "記"))
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.listbox.add_css_class("navigation-sidebar")
         self.listbox.connect("row-selected", self._on_row)
-        box.append(self.listbox)
-        box.append(self._section("02", "RECENT", "近"))
+        self.local_box.append(self.listbox)
+        self.local_box.append(self._section("02", "RECENT", "近"))
         self.recent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.append(self.recent_box)
-        box.append(self._section("03", "TAGS", "札"))
+        self.local_box.append(self.recent_box)
+        self.local_box.append(self._section("03", "TAGS", "札"))
         self.tags_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.append(self.tags_box)
-        box.append(self._section("04", "BACKLINKS", "戻"))
+        self.local_box.append(self.tags_box)
+        self.local_box.append(self._section("04", "BACKLINKS", "戻"))
         self.backlinks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.append(self.backlinks_box)
-        box.append(self._section("05", "VAULT", "蔵"))
+        self.local_box.append(self.backlinks_box)
+        self.local_box.append(self._section("05", "VAULT", "蔵"))
         self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
                                      xalign=0, css_classes=["ryo-note-sub"])
-        box.append(self.vault_label)
-        box.append(self._section("06", "TRILIUM", "樹"))
+        self.local_box.append(self.vault_label)
+        box.append(self.local_box)
+
+        # Trilium mode: its own tree + actions, full sidebar height.
+        self.trilium_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                        spacing=6)
+        self.trilium_mode_box.append(self._section("01", "TRILIUM TREE", "樹"))
         self.trilium_status = Gtk.Label(label="— not connected", xalign=0,
                                         css_classes=["ryo-note-sub"])
-        box.append(self.trilium_status)
+        self.trilium_mode_box.append(self.trilium_status)
         self.trilium_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.append(self.trilium_box)
-        tbtn = Gtk.Button(label="Connect Trilium…", css_classes=["ryo-link-btn"])
-        tbtn.set_halign(Gtk.Align.START)
-        tbtn.connect("clicked", lambda *_: self._trilium_connect_dialog())
-        box.append(tbtn)
-        pbtn = Gtk.Button(label="⇪ Push current note", css_classes=["ryo-link-btn"])
-        pbtn.set_halign(Gtk.Align.START)
-        pbtn.connect("clicked", lambda *_: self._trilium_push())
-        box.append(pbtn)
-        sbtn = Gtk.Button(label="⇅ Sync trilium/ notes", css_classes=["ryo-link-btn"])
-        sbtn.set_halign(Gtk.Align.START)
-        sbtn.connect("clicked", lambda *_: self._trilium_sync())
-        box.append(sbtn)
+        self.trilium_mode_box.append(self.trilium_box)
+        self.trilium_mode_box.append(self._section("02", "ACTIONS", "動"))
+        for label, fn in (("Connect Trilium…", self._trilium_connect_dialog),
+                          ("⇪ Push current note", self._trilium_push),
+                          ("⇅ Sync trilium/ notes", self._trilium_sync),
+                          ("↻ Refresh tree", self._trilium_refresh)):
+            btn = Gtk.Button(label=label, css_classes=["ryo-link-btn"])
+            btn.set_halign(Gtk.Align.START)
+            btn.connect("clicked", lambda *_a, f=fn: f())
+            self.trilium_mode_box.append(btn)
+        self.trilium_mode_box.set_visible(False)
+        box.append(self.trilium_mode_box)
+
         box.append(Gtk.Box(vexpand=True))
         foot = Gtk.Box(spacing=8)
         foot.append(Gtk.Label(label="Notes", css_classes=["ryo-note-sub"]))
@@ -175,6 +197,16 @@ class Window(Adw.ApplicationWindow):
         foot.append(self.count_label)
         box.append(foot)
         return box
+
+    def _set_mode(self, mode):
+        self.mode = mode
+        self.mode_local_btn.set_active(mode == "local")
+        self.mode_trilium_btn.set_active(mode == "trilium")
+        self.local_box.set_visible(mode == "local")
+        self.trilium_mode_box.set_visible(mode == "trilium")
+        self.search.set_visible(mode == "local")
+        if mode == "trilium":
+            self._trilium_refresh()
 
     def _main(self):
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
@@ -437,6 +469,7 @@ class Window(Adw.ApplicationWindow):
     def _autosave(self):
         self.save_timer = None
         self._collapsed_folders = set()
+        self.mode = "local"
         self.flush_save()
         return False
 
