@@ -161,3 +161,60 @@ def html_to_md(html: str) -> str:
     text = "".join(parser.out)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip() + "\n"
+
+
+def md_to_html(md: str) -> str:
+    """Markdown -> Trilium-flavoured HTML (headings, lists, emphasis, code)."""
+    import html as _html
+    out, in_list, in_code = [], False, False
+    def inline(t):
+        t = _html.escape(t)
+        t = re.sub(r"\[\[([^\]]+)\]\]", r"\1", t)
+        t = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', t)
+        t = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", t)
+        t = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", t)
+        t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+        return t
+    for line in md.splitlines():
+        if line.strip().startswith("```"):
+            out.append("</code></pre>" if in_code else "<pre><code>")
+            in_code = not in_code
+            continue
+        if in_code:
+            out.append(_html.escape(line))
+            continue
+        m = re.match(r"^(#{1,4})\s+(.*)", line)
+        if m:
+            if in_list:
+                out.append("</ul>"); in_list = False
+            lvl = len(m.group(1))
+            out.append(f"<h{lvl}>{inline(m.group(2))}</h{lvl}>")
+        elif re.match(r"^\s*[-*]\s+", line):
+            if not in_list:
+                out.append("<ul>"); in_list = True
+            out.append(f"<li>{inline(re.sub(r'^\\s*[-*]\\s+', '', line))}</li>")
+        elif line.strip() in ("---", "***"):
+            if in_list:
+                out.append("</ul>"); in_list = False
+            out.append("<hr>")
+        elif line.strip():
+            if in_list:
+                out.append("</ul>"); in_list = False
+            out.append(f"<p>{inline(line.strip())}</p>")
+    if in_list:
+        out.append("</ul>")
+    if in_code:
+        out.append("</code></pre>")
+    return "\n".join(out)
+
+
+def strip_frontmatter(text: str):
+    m = re.match(r"^---\n(.*?)\n---\n?", text, re.S)
+    if not m:
+        return {}, text
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip()
+    return meta, text[m.end():]
