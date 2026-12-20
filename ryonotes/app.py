@@ -507,8 +507,9 @@ class Window(Adw.ApplicationWindow):
             self._graph_zoom = 1.0
             self._graph_pan = [0.0, 0.0]
             self._graph_selected = None
+            self._graph_cache = None
             if self._graph_timer is None:
-                self._graph_timer = GLib.timeout_add(33, self._graph_tick)
+                self._graph_timer = GLib.timeout_add(16, self._graph_tick)  # ~60fps
             self.graph_area.queue_draw()
 
     def open_folder_view(self, folder):
@@ -555,6 +556,13 @@ class Window(Adw.ApplicationWindow):
             self._show_pane("graph")
 
     def _graph_data(self):
+        if getattr(self, "_graph_cache", None) is not None:
+            return self._graph_cache
+        data = self._graph_data_fresh()
+        self._graph_cache = data
+        return data
+
+    def _graph_data_fresh(self):
         import re as _re, math
         if self.mode == "trilium":
             notes = [n for n in self.vault.notes()
