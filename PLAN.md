@@ -64,3 +64,7 @@ local markdown vault first, Trilium sync second.
 - [ ] mkdir ~/Projects/ryonotes, git init, GitHub repo
 - [ ] hello-window with palette + recolor watcher (phase 0 proof)
 - [ ] LocalVault scan of a test vault with 20 sample notes
+
+## Later ideas (Balraj, 2026-12-20)
+- Trilium as a separate mode in the program (not just a sidebar section):
+  toggle between local vault mode and Trilium mode, each with its own tree.
