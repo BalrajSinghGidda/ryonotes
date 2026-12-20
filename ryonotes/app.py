@@ -134,6 +134,26 @@ class Window(Adw.ApplicationWindow):
         bar.append(del_btn)
         return bar
 
+    def _collapsible(self, parent, num, name, kanji, content):
+        header = self._section(num, name, kanji)
+        btn = Gtk.Button(css_classes=["ryo-section-btn"])
+        btn.set_child(header)
+        key = f"section:{name}"
+        collapsed = key in self._ui_state.get("collapsed_sections", [])
+        content.set_visible(not collapsed)
+        def on_click(*_a):
+            content.set_visible(not content.get_visible())
+            secs = set(self._ui_state.get("collapsed_sections", []))
+            if content.get_visible():
+                secs.discard(key)
+            else:
+                secs.add(key)
+            self._ui_state["collapsed_sections"] = sorted(secs)
+            self._save_ui_state()
+        btn.connect("clicked", on_click)
+        parent.append(btn)
+        parent.append(content)
+
     def _section(self, num, name, kanji):
         box = Gtk.Box(spacing=8, css_classes=["ryo-section"])
         box.append(Gtk.Label(label="⌄", css_classes=["ryo-section-num"]))
@@ -169,24 +189,19 @@ class Window(Adw.ApplicationWindow):
 
         # Local mode sections 01-05
         self.local_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.local_box.append(self._section("01", "NOTES", "記"))
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.listbox.add_css_class("navigation-sidebar")
         self.listbox.connect("row-selected", self._on_row)
-        self.local_box.append(self.listbox)
-        self.local_box.append(self._section("02", "RECENT", "近"))
+        self._collapsible(self.local_box, "01", "NOTES", "記", self.listbox)
         self.recent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.local_box.append(self.recent_box)
-        self.local_box.append(self._section("03", "TAGS", "札"))
+        self._collapsible(self.local_box, "02", "RECENT", "近", self.recent_box)
         self.tags_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.local_box.append(self.tags_box)
-        self.local_box.append(self._section("04", "BACKLINKS", "戻"))
+        self._collapsible(self.local_box, "03", "TAGS", "札", self.tags_box)
         self.backlinks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.local_box.append(self.backlinks_box)
-        self.local_box.append(self._section("05", "VAULT", "蔵"))
+        self._collapsible(self.local_box, "04", "BACKLINKS", "戻", self.backlinks_box)
         self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
                                      xalign=0, css_classes=["ryo-note-sub"])
-        self.local_box.append(self.vault_label)
+        self._collapsible(self.local_box, "05", "VAULT", "蔵", self.vault_label)
         box.append(self.local_box)
 
         # Trilium mode: its own tree + actions, full sidebar height.
@@ -237,6 +252,7 @@ class Window(Adw.ApplicationWindow):
             "sidebar": self._sidebar_scroll.get_visible()
             if hasattr(self, "_sidebar_scroll") else True,
             "mode": self.mode,
+            "collapsed_sections": self._ui_state.get("collapsed_sections", []),
         }, indent=2))
 
     def toggle_sidebar(self):
@@ -306,6 +322,15 @@ class Window(Adw.ApplicationWindow):
         self.graph_area.add_controller(gclick)
         self.graph_area.set_visible(False)
         self._graph_nodes = []
+        self._graph_pos = {}
+        self._graph_vel = {}
+        self._graph_drag = None
+        self._graph_timer = None
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", self._graph_drag_begin)
+        drag.connect("drag-update", self._graph_drag_update)
+        drag.connect("drag-end", lambda *_a: setattr(self, "_graph_drag", None))
+        self.graph_area.add_controller(drag)
         overlay.add_overlay(self.graph_area)
         frame.append(overlay)
         return frame
@@ -469,6 +494,10 @@ class Window(Adw.ApplicationWindow):
         self.folder_scroll.set_visible(which == "folder")
         self.graph_area.set_visible(which == "graph")
         if which == "graph":
+            self._graph_pos = {}
+            self._graph_vel = {}
+            if self._graph_timer is None:
+                self._graph_timer = GLib.timeout_add(33, self._graph_tick)
             self.graph_area.queue_draw()
 
     def open_folder_view(self, folder):
@@ -516,8 +545,12 @@ class Window(Adw.ApplicationWindow):
 
     def _graph_data(self):
         import re as _re, math
-        notes = [n for n in self.vault.notes()
-                 if not str(n.rel).startswith("trilium/")]
+        if self.mode == "trilium":
+            notes = [n for n in self.vault.notes()
+                     if str(n.rel).startswith("trilium/")]
+        else:
+            notes = [n for n in self.vault.notes()
+                     if not str(n.rel).startswith("trilium/")]
         titles = {n.title.lower(): n for n in notes}
         edges = []
         for n in notes:
@@ -527,27 +560,90 @@ class Window(Adw.ApplicationWindow):
                     edges.append((n.path, t.path))
         return notes, edges
 
+    def _graph_tick(self):
+        if not self.graph_area.get_visible():
+            self._graph_timer = None
+            return False
+        self._graph_step()
+        self.graph_area.queue_draw()
+        return True
+
+    def _graph_step(self):
+        import math
+        notes, edges = self._graph_data()
+        w = max(self.graph_area.get_width(), 400)
+        h = max(self.graph_area.get_height(), 300)
+        cx, cy = w / 2, h / 2
+        for i, n in enumerate(notes):
+            if n.path not in self._graph_pos:
+                a = 2 * math.pi * i / max(len(notes), 1)
+                r = min(w, h) / 3
+                self._graph_pos[n.path] = [cx + r * math.cos(a),
+                                           cy + r * math.sin(a)]
+                self._graph_vel[n.path] = [0.0, 0.0]
+        pos, vel = self._graph_pos, self._graph_vel
+        for n in notes:
+            if self._graph_drag == n.path:
+                continue
+            fx = (cx - pos[n.path][0]) * 0.002
+            fy = (cy - pos[n.path][1]) * 0.002
+            for m in notes:
+                if m.path == n.path:
+                    continue
+                dx = pos[n.path][0] - pos[m.path][0]
+                dy = pos[n.path][1] - pos[m.path][1]
+                d2 = dx * dx + dy * dy + 40
+                f = 2600 / d2
+                fx += dx * f; fy += dy * f
+            vel[n.path][0] = (vel[n.path][0] + fx) * 0.82
+            vel[n.path][1] = (vel[n.path][1] + fy) * 0.82
+        for a, b in edges:
+            if a not in pos or b not in pos:
+                continue
+            dx = pos[b][0] - pos[a][0]; dy = pos[b][1] - pos[a][1]
+            d = max((dx * dx + dy * dy) ** 0.5, 1)
+            f = (d - 130) * 0.004
+            if self._graph_drag != a:
+                vel[a][0] += dx / d * f * d * 0.05
+                vel[a][1] += dy / d * f * d * 0.05
+            if self._graph_drag != b:
+                vel[b][0] -= dx / d * f * d * 0.05
+                vel[b][1] -= dy / d * f * d * 0.05
+        for n in notes:
+            if self._graph_drag == n.path:
+                continue
+            pos[n.path][0] += vel[n.path][0]
+            pos[n.path][1] += vel[n.path][1]
+
+    def _graph_drag_begin(self, _g, x, y):
+        for note, nx, ny in self._graph_nodes:
+            if (x - nx) ** 2 + (y - ny) ** 2 < 22 ** 2:
+                self._graph_drag = note.path
+                self._graph_drag_start = (x, y, nx, ny)
+                return
+
+    def _graph_drag_update(self, _g, dx, dy):
+        if self._graph_drag is None:
+            return
+        _x, _y, nx, ny = self._graph_drag_start
+        self._graph_pos[self._graph_drag] = [nx + dx, ny + dy]
+        self._graph_vel[self._graph_drag] = [0.0, 0.0]
+
     def _draw_graph(self, _area, cr, width, height):
         import math
         p = self.theme.palette
         notes, edges = self._graph_data()
-        cx, cy = width / 2, height / 2
-        radius = max(60, min(width, height) / 2 - 90)
-        pos = {}
-        for i, n in enumerate(notes):
-            if len(notes) == 1:
-                pos[n.path] = (cx, cy)
-            else:
-                a = 2 * math.pi * i / len(notes) - math.pi / 2
-                pos[n.path] = (cx + radius * math.cos(a),
-                               cy + radius * math.sin(a))
+        if not self._graph_pos:
+            self._graph_step()
+        pos = {k: tuple(v) for k, v in self._graph_pos.items()}
         self._graph_nodes = [(n, pos[n.path][0], pos[n.path][1])
-                             for n in notes]
+                             for n in notes if n.path in pos]
         c = hex_rgba(p["outline"], 0.7)
         cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
         cr.set_line_width(1)
         for a, b in edges:
-            cr.move_to(*pos[a]); cr.line_to(*pos[b]); cr.stroke()
+            if a in pos and b in pos:
+                cr.move_to(*pos[a]); cr.line_to(*pos[b]); cr.stroke()
         for n, x, y in self._graph_nodes:
             deg = sum(1 for a, b in edges if a == n.path or b == n.path)
             r = 5 + deg * 2

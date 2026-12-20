@@ -84,6 +84,9 @@ def css_for(p: dict) -> bytes:
         padding: 1px 4px; margin: 0; min-height: 0; min-width: 0;
         font-family: monospace; font-size: 9pt; letter-spacing: 1px;
         color: {p['primary']}; }}
+    .ryo-section-btn {{ background: transparent; border: none;
+        box-shadow: none; padding: 0; margin: 0; min-height: 0; }}
+    .ryo-section-btn:hover {{ background: {p['surfaceContainerLow']}; }}
     .ryo-folder-title {{ font-family: monospace; font-size: 16pt;
         color: {p['primary']}; margin-bottom: 10px; }}
     .ryo-folder-note {{ font-size: 12pt; }}
