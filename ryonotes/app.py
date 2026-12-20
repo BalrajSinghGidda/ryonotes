@@ -906,13 +906,13 @@ class Window(Adw.ApplicationWindow):
                     local_hash = hashlib.sha256(body.encode()).hexdigest()
                     remote_html = client.content(tid)
                     remote_md = trilium_mod.html_to_md(remote_html)
+                    remote_hash = hashlib.sha256(remote_md.encode()).hexdigest()
+                    prev = dict(state.get(tid, {}))
                     import re as _re2
                     if _re2.search(r"<li[^>]*>\s*-\s", remote_html):
                         # Bullet text carries a literal dash on the web;
                         # force a cleaned push so it shows as a real bullet.
-                        prev = dict(prev); prev["local"] = "dirty-dash"
-                    remote_hash = hashlib.sha256(remote_md.encode()).hexdigest()
-                    prev = state.get(tid, {})
+                        prev["local"] = "dirty-dash"
                     local_changed = prev.get("local") not in (None, local_hash)
                     remote_changed = prev.get("remote") not in (None, remote_hash)
                     self._log(f"sync {path.name} local_changed={local_changed} "
@@ -949,6 +949,7 @@ class Window(Adw.ApplicationWindow):
                        + (f" ⚠{conflicts} conflict" if conflicts else ""))
                 GLib.idle_add(self._trilium_after_sync, msg, quiet, pulled, pushed, conflicts)
             except Exception as e:  # noqa: BLE001
+                self._log(f"sync failed: {e!r}")
                 def failed():
                     self._sync_running = False
                     if not quiet:
