@@ -649,6 +649,8 @@ class Window(Adw.ApplicationWindow):
                 meta = client.note(nid)
             except Exception:  # noqa: BLE001
                 continue
+            if nid.startswith("_") or meta.get("isDeleted"):
+                continue  # hidden/system notes, like Trilium's map
             if nid != "root":
                 node = GNode()
                 node.path = nid
@@ -794,7 +796,7 @@ class Window(Adw.ApplicationWindow):
                 cr.move_to(*pos[a]); cr.line_to(*pos[b]); cr.stroke()
         for n, x, y in self._graph_nodes:
             deg = sum(1 for a, b in edges if a == n.path or b == n.path)
-            r = (5 + deg * 2) * self._graph_zoom
+            r = (4 + min(deg, 40) ** 0.5 * 2.2) * self._graph_zoom
             if self._graph_selected == n.path:
                 c = hex_rgba(p["primary"], 0.35)
                 cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
@@ -805,6 +807,9 @@ class Window(Adw.ApplicationWindow):
             c = hex_rgba(p["onSurface"], 0.9)
             cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
             cr.select_font_face("monospace"); cr.set_font_size(10)
+            if len(notes) > 80 and deg < 8 and self._graph_zoom < 1.6 \
+                    and self._graph_selected != n.path:
+                continue
             ext = cr.text_extents(n.title[:28])
             cr.move_to(x - ext.width / 2, y + r + 14)
             cr.show_text(n.title[:28])
