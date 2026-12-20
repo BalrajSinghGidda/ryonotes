@@ -40,11 +40,11 @@ class CaptureWindow(Adw.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._keys)
         self.add_controller(keys)
-        self.entry.grab_focus()
+        self.connect("map", lambda *_: self.entry.grab_focus())
 
     def _keys(self, _c, keyval, _code, _state):
         if keyval == Gdk.KEY_Escape:
-            self.close()
+            self.get_application().quit()
             return True
         return False
 
@@ -54,15 +54,16 @@ class CaptureWindow(Adw.ApplicationWindow):
             vault = LocalVault(VAULT)
             note = vault.daily()
             stamp = time.strftime("%H:%M")
-            content = note.read().rstrip() + f"\n- {stamp} {text}\n"
-            note.write(content)
-        self.close()
+            # Append-only: never clobber edits the main window may be making.
+            with note.path.open("a", encoding="utf-8") as fh:
+                fh.write(f"- {stamp} {text}\n")
+        self.get_application().quit()
 
 
 class CaptureApp(Adw.Application):
     def __init__(self):
         super().__init__(application_id="dev.ryoku.ryonotes.capture",
-                         flags=Gio.ApplicationFlags.FLAGS_NONE)
+                         flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def do_activate(self):
         CaptureWindow(self).present()
