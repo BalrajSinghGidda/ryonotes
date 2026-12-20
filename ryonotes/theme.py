@@ -77,6 +77,9 @@ def css_for(p: dict) -> bytes:
     .ryo-tree-toggle {{ background: transparent; border: none;
         box-shadow: none; padding: 2px 2px; margin: 0; min-height: 0;
         min-width: 16px; font-size: 8pt; color: {p['outline']}; }}
+    .ryo-folder-row {{ background: transparent; padding: 4px 10px 0 10px; }}
+    .ryo-folder {{ font-family: monospace; font-size: 9pt; letter-spacing: 1px;
+        color: {p['primary']}; }}
     .ryo-tree-toggle:hover {{ color: {p['primary']}; background: transparent; }}
     """.encode()
 

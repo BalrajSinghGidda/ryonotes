@@ -291,9 +291,31 @@ class Window(Adw.ApplicationWindow):
             self.listbox.remove(row)
         query = self.search.get_text() if hasattr(self, "search") else ""
         self.notes = self.vault.search(query)
-        for note in self.notes:
+        # Folder-tree order: root notes first, then each folder's notes
+        # under a folder header, indented by depth. Flat while searching.
+        ordered = sorted(self.notes,
+                         key=lambda n: (len(Path(n.rel).parts),
+                                        str(Path(n.rel).parent).lower(),
+                                        n.title.lower()))
+        seen_folders = set()
+        for note in ordered:
+            parts = Path(note.rel).parts[:-1]
+            if not query:
+                for depth in range(len(parts)):
+                    folder = "/".join(parts[:depth + 1])
+                    if folder in seen_folders:
+                        continue
+                    seen_folders.add(folder)
+                    hrow = Gtk.ListBoxRow(css_classes=["ryo-folder-row"],
+                                          selectable=False, activatable=False)
+                    hlabel = Gtk.Label(label=f"▾ {parts[depth]}/", xalign=0,
+                                       css_classes=["ryo-folder"])
+                    hlabel.set_margin_start(depth * 14)
+                    hrow.set_child(hlabel)
+                    self.listbox.append(hrow)
             row = Gtk.ListBoxRow(css_classes=["ryo-note-row"])
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            inner.set_margin_start(len(parts) * 14 if not query else 0)
             inner.append(Gtk.Label(label=f"— {note.title}", xalign=0,
                                    css_classes=["ryo-note-title"]))
             inner.append(Gtk.Label(label=f"   {note.rel}", xalign=0,
