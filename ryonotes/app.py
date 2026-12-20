@@ -739,8 +739,8 @@ class Window(Adw.ApplicationWindow):
                         d2 = ddx * ddx + ddy * ddy + 40
                         f = min(2600, 90000 / max(len(notes), 1)) / d2
                         fx += ddx * f; fy += ddy * f
-            vel[n.path][0] = (vel[n.path][0] + fx) * 0.82
-            vel[n.path][1] = (vel[n.path][1] + fy) * 0.82
+            vel[n.path][0] = (vel[n.path][0] + fx) * 0.55
+            vel[n.path][1] = (vel[n.path][1] + fy) * 0.55
             energy += abs(vel[n.path][0]) + abs(vel[n.path][1])
         self._graph_energy = energy
         for a, b in edges:
@@ -758,8 +758,12 @@ class Window(Adw.ApplicationWindow):
         for n in notes:
             if self._graph_drag == n.path:
                 continue
-            vel[n.path][0] = max(-8, min(8, vel[n.path][0]))
-            vel[n.path][1] = max(-8, min(8, vel[n.path][1]))
+            if abs(vel[n.path][0]) < 0.08:
+                vel[n.path][0] = 0
+            if abs(vel[n.path][1]) < 0.08:
+                vel[n.path][1] = 0
+            vel[n.path][0] = max(-5, min(5, vel[n.path][0]))
+            vel[n.path][1] = max(-5, min(5, vel[n.path][1]))
             pos[n.path][0] = max(30, min(w - 30, pos[n.path][0] + vel[n.path][0]))
             pos[n.path][1] = max(30, min(h - 30, pos[n.path][1] + vel[n.path][1]))
 
