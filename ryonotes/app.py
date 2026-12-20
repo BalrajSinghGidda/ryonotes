@@ -1116,6 +1116,56 @@ class Window(Adw.ApplicationWindow):
         dialog.present(self)
         entry.grab_focus()
 
+    def rename_note(self):
+        if self.current_note is None:
+            return
+        old = self.current_note
+        dialog = Adw.Dialog(title="Rename note", content_width=380)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(16); box.set_margin_bottom(16)
+        box.set_margin_start(16); box.set_margin_end(16)
+        entry = Gtk.Entry(text=old.title)
+        btn = Gtk.Button(label="Rename", css_classes=["suggested-action"])
+        box.append(entry); box.append(btn)
+        dialog.set_child(box)
+        def on_rename(*_a):
+            import re as _re
+            title = entry.get_text().strip()
+            if not title or title == old.title:
+                dialog.close(); return
+            self.flush_save()
+            slug = _re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "untitled"
+            new_path = old.path.with_name(f"{slug}.md")
+            i = 2
+            while new_path.exists() and new_path != old.path:
+                new_path = old.path.with_name(f"{slug}-{i}.md"); i += 1
+            text = old.read()
+            text = _re.sub(r"^# .*$", f"# {title}", text, count=1,
+                           flags=_re.M) if _re.search(r"^# ", text, _re.M) \
+                else f"# {title}\n\n{text}"
+            old.path.rename(new_path)
+            new_path.write_text(text, encoding="utf-8")
+            # Rewrite [[wikilinks]] pointing at the old title everywhere.
+            for note in self.vault.notes():
+                if note.path == new_path:
+                    continue
+                t = note.read()
+                t2 = _re.sub(r"\[\[" + _re.escape(old.title) + r"(\||\]\])",
+                             f"[[{title}" + r"\1", t, flags=_re.I)
+                if t2 != t:
+                    note.write(t2)
+            dialog.close()
+            from .vault import Note
+            note = Note(new_path, DEFAULT_VAULT)
+            self.current_note = None
+            self._populate(select=new_path)
+            self.open_note(note)
+        btn.connect("clicked", on_rename)
+        entry.connect("activate", on_rename)
+        dialog.present(self)
+        entry.grab_focus()
+        entry.select_region(0, -1)
+
     def delete_note(self):
         if self.current_note is None:
             return
@@ -1145,7 +1195,9 @@ class App(Adw.Application):
                           ("<Control>Delete", win.delete_note),
                           ("<Control>s", win.flush_save),
                           ("<Control>d", win.open_daily),
-                          ("<Control>backslash", win.toggle_sidebar)):
+                          ("<Control>backslash", win.toggle_sidebar),
+                          ("<Control>r", win.rename_note),
+                          ("F2", win.rename_note)):
             action = Gio.SimpleAction.new(accel, None)
             action.connect("activate", lambda *_a, f=fn: f())
             self.add_action(action)
