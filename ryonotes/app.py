@@ -472,9 +472,6 @@ class Window(Adw.ApplicationWindow):
 
     def _autosave(self):
         self.save_timer = None
-        self._collapsed_folders = set()
-        self.mode = "local"
-        self._trilium_selected = None  # (noteId, title)
         self.flush_save()
         return False
 
@@ -517,7 +514,7 @@ class Window(Adw.ApplicationWindow):
             extra = []
             for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(
                     None, base_lines, disk_lines).get_opcodes():
-                if tag in ("insert", "replace"):
+                if tag == "insert":  # only pure additions merge in; an edited line is a replace, buffer wins
                     extra.extend(disk_lines[j1:j2])
             extra = [ln for ln in extra if ln.strip() and ln not in text]
             if extra:
