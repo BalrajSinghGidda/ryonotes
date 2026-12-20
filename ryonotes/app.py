@@ -66,6 +66,7 @@ class Window(Adw.ApplicationWindow):
         root.append(self._footer())
         self.set_content(root)
         self._populate()
+        self._trilium_refresh()
 
     # -- chrome ---------------------------------------------------------
     def _topbar(self):
