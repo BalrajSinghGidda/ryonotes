@@ -76,6 +76,12 @@ def css_for(p: dict) -> bytes:
     .ryo-link-btn:hover {{ background: {p['surfaceContainerLow']};
         color: {p['onSurface']}; border-radius: 4px; }}
     .ryo-link-btn:active {{ background: {p['surfaceContainerHighest']}; }}
+    .ryo-trash-name {{ font-size: 10pt; color: {p['onSurfaceVariant']};
+        padding: 2px 0 2px 6px; }}
+    .ryo-trash-btn {{ padding: 2px; min-height: 0; min-width: 0;
+        color: {p['outline']}; }}
+    .ryo-trash-btn:hover {{ color: {p['primary']}; }}
+    .ryo-trash-clear {{ color: {p['error']}; }}
     .ryo-tree-toggle {{ background: transparent; border: none;
         box-shadow: none; padding: 2px 2px; margin: 0; min-height: 0;
         min-width: 16px; font-size: 8pt; color: {p['outline']}; }}

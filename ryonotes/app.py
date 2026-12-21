@@ -7,7 +7,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .theme import ThemeWatcher
 from .preview import render as render_preview
@@ -214,6 +214,8 @@ class Window(Adw.ApplicationWindow):
         self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
                                      xalign=0, css_classes=["ryo-note-sub"])
         self._collapsible(self.local_box, "05", "VAULT", "蔵", self.vault_label)
+        self.trash_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._collapsible(self.local_box, "06", "TRASH", "捨", self.trash_box)
         box.append(self.local_box)
 
         # Trilium mode: its own tree + actions, full sidebar height.
@@ -517,10 +519,78 @@ class Window(Adw.ApplicationWindow):
                             [(f"— {n.title}", lambda n=n: self.open_note(n))
                              for n in backs],
                             "— nothing links here")
+        self._fill_trash_box()
         total = len(self.vault.notes())
         self.count_label.set_label(f"{len(self.notes)} · {total}")
         if self.current_note is None:
             self.status.set_label(f"{total} notes · {DEFAULT_VAULT} · Ctrl+N new")
+
+    def _fill_trash_box(self):
+        while (child := self.trash_box.get_first_child()) is not None:
+            self.trash_box.remove(child)
+        trashed = self.vault.trashed()
+        if not trashed:
+            self.trash_box.append(Gtk.Label(
+                label="— trash empty", xalign=0,
+                css_classes=["ryo-note-sub"]))
+            return
+        self.trash_box.append(Gtk.Label(
+            label=f"— {len(trashed)} in trash · ↩ restores", xalign=0,
+            css_classes=["ryo-note-sub"]))
+        for path in trashed:
+            import re as _re
+            title = _re.sub(r"^\d+-", "", path.stem).replace("-", " ")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            label = Gtk.Label(label=f"— {title}", xalign=0, hexpand=True,
+                              ellipsize=Pango.EllipsizeMode.END,
+                              css_classes=["ryo-trash-name"])
+            label.set_tooltip_text(path.name)
+            row.append(label)
+            restore = Gtk.Button(icon_name="edit-undo-symbolic",
+                                 css_classes=["flat", "ryo-trash-btn"],
+                                 tooltip_text=f"Restore {path.name}")
+            restore.connect("clicked",
+                            lambda _b, p=path: self._restore_trash(p))
+            row.append(restore)
+            self.trash_box.append(row)
+        clear = Gtk.Button(label="✕ Clear trash",
+                           css_classes=["ryo-link-btn", "ryo-trash-clear"],
+                           halign=Gtk.Align.START,
+                           tooltip_text="Permanently delete everything in trash")
+        clear.connect("clicked", lambda *_: self._clear_trash_dialog())
+        self.trash_box.append(clear)
+
+    def _restore_trash(self, path):
+        try:
+            note = self.vault.restore_trash(path)
+        except OSError as exc:
+            self.status.set_label(f"restore failed: {exc}")
+            return
+        self._populate(select=note.path)
+        self.open_note(note)
+        self.status.set_label(f"restored {note.path.name} from trash")
+
+    def _clear_trash_dialog(self):
+        count = len(self.vault.trashed())
+        if not count:
+            return
+        dlg = Adw.AlertDialog(
+            heading="Clear trash?",
+            body=f"Permanently delete {count} item(s) in trash? "
+                 "This cannot be undone.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("clear", "Clear trash")
+        dlg.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("cancel")
+        dlg.set_close_response("cancel")
+        def on_response(_dlg, response):
+            if response != "clear":
+                return
+            removed = self.vault.clear_trash()
+            self._populate()
+            self.status.set_label(f"trash cleared · {removed} item(s) deleted")
+        dlg.connect("response", on_response)
+        dlg.present(self)
 
     def _show_pane(self, which):
         self._panes.set_visible(which == "editor")

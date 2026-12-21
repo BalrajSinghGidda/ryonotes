@@ -58,6 +58,31 @@ class LocalVault:
         note.path.replace(dest)
         return dest
 
+    def trashed(self) -> list[Path]:
+        trash_dir = self.root / ".trash"
+        if not trash_dir.is_dir():
+            return []
+        return sorted((p for p in trash_dir.iterdir() if p.is_file()),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+
+    def restore_trash(self, path: Path) -> Note:
+        name = re.sub(r"^\d+-", "", path.name)
+        dest = self.root / name
+        stem, suffix = dest.stem, dest.suffix
+        i = 2
+        while dest.exists():
+            dest = self.root / f"{stem}-{i}{suffix}"
+            i += 1
+        path.replace(dest)
+        return Note(dest, self.root)
+
+    def clear_trash(self) -> int:
+        count = 0
+        for path in self.trashed():
+            path.unlink()
+            count += 1
+        return count
+
     def search(self, query: str) -> list[Note]:
         q = query.strip().lower()
         if not q:
