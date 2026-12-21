@@ -50,6 +50,7 @@ The palette is the desktop's own, so every pane follows the wallpaper scheme —
 - **Folder view** — click a folder to see its subfolders and note previews in the main pane
 - **Welcome screen** — big 力, quick actions, and recent notes when no tab is open
 - **Image paste** — Ctrl+V an image (or drag one in) and it lands in `assets/` with the markdown reference inserted; preview renders it inline
+- **Vim keys** — modal editing (Esc for normal mode): motions `hjkl w b e 0 ^ $ gg G`, operators `d y c` with counts, `dd yy p x u`, visual `v`/`V`, `:w` / `:q`, `/` to search; mode shown in the footer, toggle with Ctrl+Alt+V or by clicking the mode label
 - **Tabs** — open multiple notes at once; tabs, cursor, and scroll position are remembered across restarts
 - **Safe delete** — trashed notes go to `.trash/` inside the vault, visible in the sidebar with restore and clear-trash
 
@@ -85,6 +86,8 @@ Collapsible sidebar, collapsible sidebar sections, open tabs, and tree traversal
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+\` | Show / hide sidebar |
 | `Super+Shift+N` | Quick-capture to today's daily note |
+| `Esc` / `i` | Vim normal / insert mode |
+| `Ctrl+Alt+V` | Toggle vim keys |
 
 ## Running it
 
@@ -106,7 +109,7 @@ See [PLAN.md](PLAN.md) for the full plan.
 - **Phase 3** — Trilium sync via ETAPI, separate mode, two-way auto-sync ✅
 - **Local polish** — rename, folder view, dynamic graph view ✅
 - **Editor polish** — regrouped top bar, sidebar trash with restore/clear, note tabs, welcome screen, switchable vault folder ✅
-- **Next** — vim keys, then PKGBUILD and AUR packaging
+- **Next** — PKGBUILD and AUR packaging
 
 ## Status
 

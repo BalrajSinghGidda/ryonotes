@@ -57,6 +57,13 @@ class Window(Adw.ApplicationWindow):
         if not self._tabs:
             self._active_tab = -1
         self._trilium_selected = None  # (noteId, title)
+        self.vim_enabled = self._ui_state.get("vim", True)
+        self.vim_mode = "insert"  # insert | normal | visual | visual-line
+        self._vim_count = ""
+        self._vim_operator = None
+        self._vim_pending_g = False
+        self._vim_register = ("", False)  # text, linewise
+        self._vim_command = None
         self._sync_running = False
         self._sync_timer = None
         self.view_mode = "edit"  # edit | split | preview
@@ -83,6 +90,7 @@ class Window(Adw.ApplicationWindow):
         root.append(split)
         root.append(self._footer())
         self.set_content(root)
+        self._vim_update_label()
         self._populate()
         if self.mode == "trilium":
             self._set_mode("trilium")
@@ -277,6 +285,7 @@ class Window(Adw.ApplicationWindow):
             "mode": self.mode,
             "vault": str(self.vault.root),
             "recent_vaults": self._ui_state.get("recent_vaults", []),
+            "vim": getattr(self, "vim_enabled", True),
             "collapsed_sections": self._ui_state.get("collapsed_sections", []),
             "open_tabs": [str(t["path"].relative_to(self.vault.root))
                           for t in getattr(self, "_tabs", [])],
@@ -329,6 +338,7 @@ class Window(Adw.ApplicationWindow):
                                    left_margin=44, right_margin=44,
                                    top_margin=28, bottom_margin=28,
                                    css_classes=["ryo-editor"])
+        self.editor.get_buffer().set_enable_undo(True)
         self.editor.get_buffer().set_text("")
         self.editor.get_buffer().connect("changed", self._on_edit)
         paste_keys = Gtk.EventControllerKey()
@@ -414,6 +424,10 @@ class Window(Adw.ApplicationWindow):
 
     def _footer(self):
         bar = Gtk.Box(spacing=14, css_classes=["ryo-footer"])
+        self.vim_label = Gtk.Button(css_classes=["ryo-vim-label"],
+                                    tooltip_text="Vim keys on/off (Ctrl+Alt+V)")
+        self.vim_label.connect("clicked", lambda *_: self.toggle_vim())
+        bar.append(self.vim_label)
         self.status = Gtk.Label(label="0 notes", xalign=0)
         bar.append(self.status)
         bar.append(Gtk.Box(hexpand=True))
@@ -1475,7 +1489,336 @@ class Window(Adw.ApplicationWindow):
         name = self.current_note.rel if self.current_note else "welcome"
         self.status.set_label(f"{name} · {words} words · {state}")
 
+    # -- vim keys -------------------------------------------------------
+    def toggle_vim(self):
+        self.vim_enabled = not self.vim_enabled
+        self.vim_mode = "insert"
+        self._vim_reset_pending()
+        self._vim_update_label()
+        self._save_ui_state()
+        self._update_status("vim on" if self.vim_enabled else "vim off")
+
+    def _vim_reset_pending(self):
+        self._vim_count = ""
+        self._vim_operator = None
+        self._vim_pending_g = False
+        self._vim_command = None
+
+    def _vim_update_label(self):
+        if not hasattr(self, "vim_label"):
+            return
+        if not self.vim_enabled:
+            text = "VIM OFF"
+        elif self._vim_command is not None:
+            text = ":" + self._vim_command
+        else:
+            text = {"insert": "-- INSERT --", "normal": "-- NORMAL --",
+                    "visual": "-- VISUAL --",
+                    "visual-line": "-- V-LINE --"}[self.vim_mode]
+            pending = self._vim_count + (self._vim_operator or "")
+            if pending:
+                text += f"  {pending}"
+        self.vim_label.set_label(text)
+        if hasattr(self, "editor"):
+            self.editor.set_overwrite(
+                self.vim_enabled and self.vim_mode == "normal")
+
+    def _vim_text(self):
+        buf = self.editor.get_buffer()
+        return buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+
+    def _vim_cursor(self):
+        buf = self.editor.get_buffer()
+        return buf.get_iter_at_mark(buf.get_insert()).get_offset()
+
+    def _vim_set_cursor(self, offset, select_from=None):
+        buf = self.editor.get_buffer()
+        text_len = buf.get_char_count()
+        offset = max(0, min(offset, text_len))
+        it = buf.get_iter_at_offset(offset)
+        if select_from is None:
+            buf.place_cursor(it)
+        else:
+            buf.select_range(it, buf.get_iter_at_offset(
+                max(0, min(select_from, text_len))))
+        self.editor.scroll_to_mark(buf.get_insert(), 0.1, False, 0, 0)
+
+    def _vim_motion(self, text, pos, key, count):
+        import re as _re
+        lines = text.split("\n")
+        starts, acc = [], 0
+        for line in lines:
+            starts.append(acc)
+            acc += len(line) + 1
+        line_no = text[:pos].count("\n")
+        col = pos - starts[line_no]
+        if key == "h":
+            return max(starts[line_no], pos - count)
+        if key == "l":
+            return min(starts[line_no] + len(lines[line_no]), pos + count)
+        if key in ("j", "k"):
+            target = max(0, min(len(lines) - 1,
+                                line_no + count if key == "j"
+                                else line_no - count))
+            return starts[target] + min(col, len(lines[target]))
+        if key == "0":
+            return starts[line_no]
+        if key == "^":
+            stripped = lines[line_no].lstrip()
+            return starts[line_no] + (len(lines[line_no]) - len(stripped))
+        if key == "$":
+            return starts[line_no] + len(lines[line_no])
+        if key == "G":
+            target = len(lines) - 1 if count == 1 else min(count - 1, len(lines) - 1)
+            return starts[target]
+        if key == "gg":
+            return starts[min(count - 1, len(lines) - 1)] if count > 1 else 0
+        words = [(m.start(), m.end())
+                 for m in _re.finditer(r"\w+|[^\w\s]", text)]
+        if key == "w":
+            nxt = [a for a, _b in words if a > pos]
+            return nxt[min(count - 1, len(nxt) - 1)] if nxt else len(text)
+        if key == "b":
+            prv = [a for a, _b in words if a < pos]
+            return prv[max(0, len(prv) - count)] if prv else 0
+        if key == "e":
+            nxt = [b - 1 for _a, b in words if b - 1 > pos]
+            return nxt[min(count - 1, len(nxt) - 1)] if nxt else len(text)
+        return pos
+
+    def _vim_apply_operator(self, op, start, end, linewise=False):
+        text = self._vim_text()
+        if linewise:
+            ls = text.rfind("\n", 0, start) + 1
+            le = text.find("\n", end)
+            le = len(text) if le == -1 else le + 1
+            start, end = ls, le
+        start, end = min(start, end), max(start, end)
+        chunk = text[start:end]
+        if op in ("y", "d", "c"):
+            self._vim_register = (chunk, linewise)
+            clipboard = Gdk.Display.get_default().get_clipboard()
+            clipboard.set(chunk)
+        if op in ("d", "c"):
+            buf = self.editor.get_buffer()
+            buf.delete(buf.get_iter_at_offset(start),
+                       buf.get_iter_at_offset(end))
+            self._vim_set_cursor(start)
+            if op == "c":
+                self.vim_mode = "insert"
+        elif op == "y":
+            self._vim_set_cursor(start)
+        self._vim_reset_pending()
+        self._vim_update_label()
+
+    def _vim_handle(self, key):
+        buf = self.editor.get_buffer()
+        text = self._vim_text()
+        pos = self._vim_cursor()
+        if self._vim_command is not None:
+            if key == "Escape":
+                self._vim_command = None
+            elif key == "Return":
+                cmd = self._vim_command.strip()
+                self._vim_command = None
+                if cmd in ("w", "write"):
+                    self.flush_save()
+                    self._update_status("written")
+                elif cmd in ("q", "quit"):
+                    self.close_tab()
+                elif cmd in ("wq", "x"):
+                    self.flush_save()
+                    self.close_tab()
+            elif key == "BackSpace":
+                self._vim_command = self._vim_command[:-1]
+            elif len(key) == 1:
+                self._vim_command += key
+            self._vim_update_label()
+            return True
+        if key == "Escape":
+            if self.vim_mode == "insert":
+                self.vim_mode = "normal"
+                if pos > 0 and (pos >= len(text) or text[pos - 1] != "\n"):
+                    self._vim_set_cursor(pos - 1)
+            else:
+                self.vim_mode = "normal"
+                self._vim_set_cursor(pos)
+            self._vim_reset_pending()
+            self._vim_update_label()
+            return True
+        if self.vim_mode == "insert":
+            return False
+        if key == "ctrl-r":
+            if buf.get_can_redo():
+                buf.redo()
+            return True
+        if key.isdigit() and not (key == "0" and not self._vim_count):
+            self._vim_count += key
+            self._vim_update_label()
+            return True
+        count = int(self._vim_count) if self._vim_count else 1
+        visual = self.vim_mode in ("visual", "visual-line")
+        sel = buf.get_selection_bounds()
+        anchor = getattr(self, "_vim_anchor", pos)
+        # pending g (gg)
+        if self._vim_pending_g:
+            self._vim_pending_g = False
+            if key == "g":
+                target = self._vim_motion(text, pos, "gg", count)
+                if self._vim_operator:
+                    self._vim_apply_operator(self._vim_operator, pos, target,
+                                             linewise=True)
+                elif visual:
+                    self._vim_set_cursor(target, select_from=anchor)
+                    self._vim_reset_pending()
+                else:
+                    self._vim_set_cursor(target)
+                    self._vim_reset_pending()
+                self._vim_update_label()
+                return True
+            self._vim_reset_pending()
+            self._vim_update_label()
+            return True
+        if key == "g":
+            self._vim_pending_g = True
+            self._vim_update_label()
+            return True
+        if key == ":" and not visual:
+            self._vim_command = ""
+            self._vim_update_label()
+            return True
+        # operators
+        if key in ("d", "y", "c"):
+            if visual:
+                start, end = (sel[0].get_offset(), sel[1].get_offset()) if sel else (pos, pos + 1)
+                linewise = self.vim_mode == "visual-line"
+                self.vim_mode = "normal"
+                self._vim_apply_operator(key, start, end, linewise=linewise)
+                return True
+            if self._vim_operator == key:  # dd / yy / cc
+                self._vim_apply_operator(key, pos, pos, linewise=True)
+                return True
+            self._vim_operator = key
+            self._vim_update_label()
+            return True
+        # motions
+        if key in ("h", "j", "k", "l", "w", "b", "e", "0", "^", "$", "G"):
+            target = self._vim_motion(text, pos, key, count)
+            if self._vim_operator:
+                end = target + (1 if key in ("e", "$") and target < len(text) else 0)
+                self._vim_apply_operator(self._vim_operator, pos, end,
+                                         linewise=key in ("j", "k", "G"))
+            elif visual:
+                self._vim_set_cursor(target, select_from=anchor)
+                self._vim_reset_pending()
+                self._vim_update_label()
+            else:
+                self._vim_set_cursor(target)
+                self._vim_reset_pending()
+                self._vim_update_label()
+            return True
+        # single-key actions
+        self._vim_reset_pending()
+        if key == "i":
+            self.vim_mode = "insert"
+        elif key == "a":
+            self.vim_mode = "insert"
+            self._vim_set_cursor(pos + 1)
+        elif key == "A":
+            self.vim_mode = "insert"
+            self._vim_set_cursor(self._vim_motion(text, pos, "$", 1))
+        elif key == "I":
+            self.vim_mode = "insert"
+            self._vim_set_cursor(self._vim_motion(text, pos, "^", 1))
+        elif key in ("o", "O"):
+            line_end = self._vim_motion(text, pos, "$", 1)
+            line_start = self._vim_motion(text, pos, "0", 1)
+            if key == "o":
+                buf.insert(buf.get_iter_at_offset(line_end), "\n")
+                self._vim_set_cursor(line_end + 1)
+            else:
+                buf.insert(buf.get_iter_at_offset(line_start), "\n")
+                self._vim_set_cursor(line_start)
+            self.vim_mode = "insert"
+        elif key == "v":
+            self.vim_mode = "normal" if self.vim_mode == "visual" else "visual"
+            if self.vim_mode == "visual":
+                self._vim_anchor = pos
+                self._vim_set_cursor(pos + 1, select_from=pos)
+        elif key == "V":
+            self.vim_mode = ("normal" if self.vim_mode == "visual-line"
+                             else "visual-line")
+            if self.vim_mode == "visual-line":
+                ls = self._vim_motion(text, pos, "0", 1)
+                le = self._vim_motion(text, pos, "$", 1)
+                self._vim_anchor = ls
+                self._vim_set_cursor(le, select_from=ls)
+        elif key == "x":
+            if visual and sel:
+                self.vim_mode = "normal"
+                self._vim_apply_operator("d", sel[0].get_offset(),
+                                         sel[1].get_offset())
+                return True
+            self._vim_apply_operator("d", pos, min(len(text), pos + count))
+            return True
+        elif key == "D":
+            self._vim_apply_operator("d", pos,
+                                     self._vim_motion(text, pos, "$", 1))
+            return True
+        elif key == "C":
+            self._vim_apply_operator("c", pos,
+                                     self._vim_motion(text, pos, "$", 1))
+            return True
+        elif key == "Y":
+            self._vim_apply_operator("y", pos, pos, linewise=True)
+            return True
+        elif key in ("p", "P"):
+            chunk, linewise = self._vim_register
+            if chunk:
+                if linewise:
+                    at = (self._vim_motion(text, pos, "$", 1) + 1
+                          if key == "p" else self._vim_motion(text, pos, "0", 1))
+                    if key == "p" and at > len(text):
+                        buf.insert(buf.get_end_iter(), "\n" + chunk.rstrip("\n"))
+                    else:
+                        buf.insert(buf.get_iter_at_offset(min(at, len(text))), chunk)
+                    self._vim_set_cursor(min(at, len(text)))
+                else:
+                    at = pos + 1 if key == "p" else pos
+                    for _ in range(count):
+                        buf.insert(buf.get_iter_at_offset(at), chunk)
+                    self._vim_set_cursor(at + len(chunk) * count - 1)
+        elif key == "u":
+            if buf.get_can_undo():
+                buf.undo()
+        elif key == "/":
+            self.search.grab_focus()
+        elif key == "Return":
+            self._vim_set_cursor(self._vim_motion(text, pos, "j", count))
+        self._vim_update_label()
+        return True
+
     def _editor_key(self, _ctrl, keyval, _code, state):
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
+        if ctrl and alt and keyval in (Gdk.KEY_v, Gdk.KEY_V):
+            self.toggle_vim()
+            return True
+        if self.vim_enabled and self.current_note is not None:
+            name = Gdk.keyval_name(keyval) or ""
+            if name == "Escape":
+                return self._vim_handle("Escape")
+            if self.vim_mode != "insert":
+                if ctrl and name.lower() == "r":
+                    return self._vim_handle("ctrl-r")
+                if ctrl or alt:
+                    return False  # app shortcuts still work
+                if len(name) == 1 or name in ("Return", "BackSpace", "Tab",
+                                              "space", "dollar", "asciicircum"):
+                    ch = {"space": " ", "dollar": "$",
+                          "asciicircum": "^"}.get(name, name)
+                    return self._vim_handle(ch)
+                return False
         # Ctrl+V with an image on the clipboard saves it into assets/;
         # text paste falls through to the editor untouched.
         if (keyval in (Gdk.KEY_v, Gdk.KEY_V)

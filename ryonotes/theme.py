@@ -80,6 +80,10 @@ def css_for(p: dict) -> bytes:
     .ryo-footer {{ border-top: 1px solid {p['outlineVariant']};
         padding: 6px 14px; font-family: monospace; font-size: 8.5pt;
         color: {p['onSurfaceVariant']}; }}
+    .ryo-vim-label {{ background: transparent; border: none; box-shadow: none;
+        padding: 0; min-height: 0; font-family: monospace; font-size: 9pt;
+        letter-spacing: 1px; color: {p['primary']}; }}
+    .ryo-vim-label:hover {{ color: {p['onSurface']}; }}
     .ryo-footer-jp {{ letter-spacing: 2px; }}
     .ryo-recent {{ font-weight: 400; font-size: 10pt; padding: 2px 10px;
         color: {p['onSurfaceVariant']}; }}
