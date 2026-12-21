@@ -679,12 +679,14 @@ class Window(Adw.ApplicationWindow):
                              css_classes=["ryo-note-sub"]))
         actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
                               max_children_per_line=4, min_children_per_line=1,
-                              column_spacing=8, row_spacing=8)
+                              column_spacing=8, row_spacing=8,
+                              halign=Gtk.Align.START)
         for label, fn in (("＋ New note", self.new_note),
                           ("▦ Today's daily", self.open_daily),
                           ("🗀 Open folder…", self._open_vault_dialog),
                           ("◎ Graph", self.toggle_graph)):
             btn = Gtk.Button(label=label, css_classes=["ryo-welcome-btn"])
+            btn.set_size_request(190, -1)
             btn.connect("clicked", lambda *_a, f=fn: f())
             actions.append(btn)
         box.append(actions)
@@ -1058,6 +1060,14 @@ class Window(Adw.ApplicationWindow):
             cr.move_to(width / 2 - ext.width / 2, height / 2)
             cr.show_text(msg)
             return
+        # Keep the layout centered when the pane resizes (e.g. maximize):
+        # shift every node by half the size delta.
+        prev = getattr(self, "_graph_alloc", None)
+        if prev and prev != (width, height) and self._graph_pos:
+            dx, dy = (width - prev[0]) / 2, (height - prev[1]) / 2
+            for k, (x, y) in self._graph_pos.items():
+                self._graph_pos[k] = (x + dx, y + dy)
+        self._graph_alloc = (width, height)
         if getattr(self, "_graph_needs_settle", False):
             # Run the simulation to rest before painting a single frame:
             # the graph opens already settled instead of jiggling.
