@@ -49,6 +49,7 @@ The palette is the desktop's own, so every pane follows the wallpaper scheme —
 - **Rename that sticks** — rename a note and the file, its `# H1`, and every `[[wikilink]]` pointing at it update together; editing the H1 auto-renames the file on autosave
 - **Folder view** — click a folder to see its subfolders and note previews in the main pane
 - **Welcome screen** — big 力, quick actions, and recent notes when no tab is open
+- **Image paste** — Ctrl+V an image (or drag one in) and it lands in `assets/` with the markdown reference inserted; preview renders it inline
 - **Tabs** — open multiple notes at once; tabs, cursor, and scroll position are remembered across restarts
 - **Safe delete** — trashed notes go to `.trash/` inside the vault, visible in the sidebar with restore and clear-trash
 
@@ -105,7 +106,7 @@ See [PLAN.md](PLAN.md) for the full plan.
 - **Phase 3** — Trilium sync via ETAPI, separate mode, two-way auto-sync ✅
 - **Local polish** — rename, folder view, dynamic graph view ✅
 - **Editor polish** — regrouped top bar, sidebar trash with restore/clear, note tabs, welcome screen, switchable vault folder ✅
-- **Next** — image paste, vim keys, then PKGBUILD and AUR packaging
+- **Next** — vim keys, then PKGBUILD and AUR packaging
 
 ## Status
 

@@ -331,6 +331,13 @@ class Window(Adw.ApplicationWindow):
                                    css_classes=["ryo-editor"])
         self.editor.get_buffer().set_text("")
         self.editor.get_buffer().connect("changed", self._on_edit)
+        paste_keys = Gtk.EventControllerKey()
+        paste_keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        paste_keys.connect("key-pressed", self._editor_key)
+        self.editor.add_controller(paste_keys)
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", self._editor_drop)
+        self.editor.add_controller(drop)
         self.preview = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                     editable=False, cursor_visible=False,
                                     left_margin=44, right_margin=44,
@@ -1468,12 +1475,67 @@ class Window(Adw.ApplicationWindow):
         name = self.current_note.rel if self.current_note else "welcome"
         self.status.set_label(f"{name} · {words} words · {state}")
 
+    def _editor_key(self, _ctrl, keyval, _code, state):
+        # Ctrl+V with an image on the clipboard saves it into assets/;
+        # text paste falls through to the editor untouched.
+        if (keyval in (Gdk.KEY_v, Gdk.KEY_V)
+                and state & Gdk.ModifierType.CONTROL_MASK
+                and self.current_note is not None):
+            clipboard = Gdk.Display.get_default().get_clipboard()
+            formats = clipboard.get_formats()
+            if (formats.contain_mime_type("image/png")
+                    or formats.contain_gtype(Gdk.Texture)):
+                clipboard.read_texture_async(None, self._paste_texture_done)
+                return True
+        return False
+
+    def _paste_texture_done(self, clipboard, result):
+        try:
+            texture = clipboard.read_texture_finish(result)
+        except GLib.Error:
+            texture = None
+        if texture is not None:
+            self._insert_image_bytes(texture.save_to_png_bytes().get_data(),
+                                     ".png")
+
+    def _editor_drop(self, _target, value, _x, _y):
+        if self.current_note is None:
+            return False
+        done = False
+        for gfile in value.get_files():
+            path = Path(gfile.get_path() or "")
+            if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif",
+                                       ".webp", ".bmp") and path.is_file():
+                self._insert_image_bytes(path.read_bytes(),
+                                         path.suffix.lower())
+                done = True
+        return done
+
+    def _insert_image_bytes(self, data, suffix):
+        import os as _os
+        assets = self.vault.root / "assets"
+        assets.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        path = assets / f"img-{stamp}{suffix}"
+        n = 2
+        while path.exists():
+            path = assets / f"img-{stamp}-{n}{suffix}"
+            n += 1
+        path.write_bytes(data)
+        rel = _os.path.relpath(path, self.current_note.path.parent)
+        buf = self.editor.get_buffer()
+        buf.insert_at_cursor(f"![image]({rel})\n")
+        self._update_status(f"image → assets/{path.name}")
+        self._log(f"image saved {path}")
+
     def refresh_preview(self):
         if self.view_mode == "edit":
             return
         buf = self.editor.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
-        render_preview(self.preview.get_buffer(), text, self.theme.palette)
+        render_preview(self.preview.get_buffer(), text, self.theme.palette,
+                       base_dir=self.current_note.path.parent
+                       if self.current_note else self.vault.root)
 
     def cycle_view(self):
         self.view_mode = {"edit": "split", "split": "preview",

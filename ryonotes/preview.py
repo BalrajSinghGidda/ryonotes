@@ -1,14 +1,35 @@
 """Minimal markdown -> Gtk.TextBuffer renderer (headings, bold, italic,
 code, lists, quotes, links, wikilinks). No external dependencies."""
 import re
+from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import Gtk, Pango
+gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gtk, Pango
+
+_IMAGE_CACHE = {}
+
+
+def _image_paintable(path: Path):
+    try:
+        key = (str(path), path.stat().st_mtime)
+    except OSError:
+        return None
+    if key not in _IMAGE_CACHE:
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                str(path), 640, 640, True)
+            _IMAGE_CACHE.clear()
+            _IMAGE_CACHE[key] = Gdk.Texture.new_for_pixbuf(pixbuf)
+        except Exception:  # noqa: BLE001
+            return None
+    return _IMAGE_CACHE[key]
 
 INLINE = re.compile(
-    r"(\*\*.+?\*\*|__.+?__|\*[^*]+?\*|_[^_]+?_|`[^`]+?`"
+    r"(!\[[^\]]*?\]\([^)]+?\)|\*\*.+?\*\*|__.+?__|\*[^*]+?\*|_[^_]+?_|`[^`]+?`"
     r"|\[\[[^\]]+?\]\]|\[[^\]]+?\]\([^)]+?\))")
 
 
@@ -43,13 +64,24 @@ def _tags(buf: Gtk.TextBuffer, palette: dict):
                 tag.set_property(k.replace("_", "-"), v)
 
 
-def _inline(buf, text):
+def _inline(buf, text, base_dir=None):
     pos = 0
     for m in INLINE.finditer(text):
         if m.start() > pos:
             buf.insert(buf.get_end_iter(), text[pos:m.start()])
         tok = m.group(0)
-        if tok.startswith("**") or tok.startswith("__"):
+        if tok.startswith("!["):
+            alt = tok[2:tok.index("]")]
+            src = tok[tok.index("(") + 1:-1].strip()
+            paintable = None
+            if base_dir is not None and not src.startswith(("http://", "https://")):
+                paintable = _image_paintable((Path(base_dir) / src).resolve())
+            if paintable is not None:
+                buf.insert_paintable(buf.get_end_iter(), paintable)
+            else:
+                buf.insert_with_tags_by_name(
+                    buf.get_end_iter(), f"[image: {alt or src}]", "dim")
+        elif tok.startswith("**") or tok.startswith("__"):
             buf.insert_with_tags_by_name(buf.get_end_iter(), tok[2:-2], "bold")
         elif tok.startswith("`"):
             buf.insert_with_tags_by_name(buf.get_end_iter(), tok[1:-1], "code")
@@ -65,7 +97,7 @@ def _inline(buf, text):
         buf.insert(buf.get_end_iter(), text[pos:])
 
 
-def render(buf: Gtk.TextBuffer, markdown: str, palette: dict):
+def render(buf: Gtk.TextBuffer, markdown: str, palette: dict, base_dir=None):
     _tags(buf, palette)
     buf.set_text("")
     in_code = False
@@ -87,7 +119,7 @@ def render(buf: Gtk.TextBuffer, markdown: str, palette: dict):
         m = re.match(r"^(\s*)[-*]\s+(.*)$", line)
         if m:
             buf.insert(buf.get_end_iter(), "  " * (len(m.group(1)) // 2) + "— ")
-            _inline(buf, m.group(2))
+            _inline(buf, m.group(2), base_dir)
             buf.insert(buf.get_end_iter(), "\n")
             continue
         m = re.match(r"^\s*\d+[.)]\s+(.*)$", line)
@@ -99,5 +131,5 @@ def render(buf: Gtk.TextBuffer, markdown: str, palette: dict):
         if re.match(r"^\s*(-{3,}|\*{3,})\s*$", line):
             buf.insert_with_tags_by_name(buf.get_end_iter(), "─" * 32 + "\n", "dim")
             continue
-        _inline(buf, line)
+        _inline(buf, line, base_dir)
         buf.insert(buf.get_end_iter(), "\n")
