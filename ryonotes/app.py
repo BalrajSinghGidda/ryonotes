@@ -372,6 +372,8 @@ class Window(Adw.ApplicationWindow):
         self._graph_selected = None
         self._graph_panning = None
         self._graph_kind = "tree"  # trilium: tree | link
+        self._graph_layout_key = None
+        self._graph_needs_settle = True
         self._trilium_graph = None
         scroll = Gtk.EventControllerScroll(
             flags=Gtk.EventControllerScrollFlags.VERTICAL)
@@ -627,15 +629,15 @@ class Window(Adw.ApplicationWindow):
         self.graph_kind_box.set_visible(
             which == "graph" and self.mode == "trilium")
         if which == "graph":
-            self._graph_pos = {}
-            self._graph_vel = {}
+            # Keep the settled layout between visits; _draw_graph
+            # pre-settles before first paint so opening never jiggles.
             self._graph_zoom = 1.0
             self._graph_pan = [0.0, 0.0]
             self._graph_selected = None
             self._graph_cache = None
             self._graph_degrees = None
             self._graph_energy = 999
-            self._graph_alpha = 1.0
+            self._graph_needs_settle = True
             if self._graph_timer is None:
                 self._graph_timer = GLib.timeout_add(16, self._graph_tick)  # ~60fps
             self.graph_area.queue_draw()
@@ -718,6 +720,7 @@ class Window(Adw.ApplicationWindow):
         self._trilium_graph = None
         self._graph_cache = None
         self._graph_pos = {}; self._graph_vel = {}
+        self._graph_needs_settle = True
         self._graph_zoom = 1.0; self._graph_pan = [0.0, 0.0]
         self.status.set_label(f"graph · trilium {kind} map")
         self.graph_area.queue_draw()
@@ -735,6 +738,7 @@ class Window(Adw.ApplicationWindow):
                 self._graph_cache = None
                 self._graph_fetching = False
                 self._graph_pos = {}; self._graph_vel = {}
+                self._graph_needs_settle = True
                 self.status.set_label(
                     f"graph · {len(data[0])} notes · {len(data[1])} links")
                 self.graph_area.queue_draw()
@@ -814,17 +818,27 @@ class Window(Adw.ApplicationWindow):
             self.graph_area.queue_draw()
         return True
 
-    def _graph_step(self):
+    def _graph_step(self, width=None, height=None):
         # d3-style alpha cooling: forces fade, layout freezes solid.
-        self._graph_alpha = getattr(self, "_graph_alpha", 1.0) * 0.96
+        key = (self.mode, self._graph_kind if self.mode == "trilium" else "")
+        if getattr(self, "_graph_layout_key", None) != key:
+            self._graph_layout_key = key
+            self._graph_pos = {}
+            self._graph_vel = {}
+            self._graph_alpha = 1.0
+        self._graph_alpha = getattr(self, "_graph_alpha", 1.0) * 0.90
         if self._graph_drag:
             self._graph_alpha = max(self._graph_alpha, 0.08)
         alpha = self._graph_alpha
         import math
         notes, edges = self._graph_data()
-        w = max(self.graph_area.get_width(), 400)
-        h = max(self.graph_area.get_height(), 300)
+        w = max(width or self.graph_area.get_width(), 400)
+        h = max(height or self.graph_area.get_height(), 300)
         cx, cy = w / 2, h / 2
+        live = {n.path for n in notes}
+        for stale in [k for k in self._graph_pos if k not in live]:
+            del self._graph_pos[stale]
+            self._graph_vel.pop(stale, None)
         for i, n in enumerate(notes):
             if n.path not in self._graph_pos:
                 a = 2 * math.pi * i / max(len(notes), 1)
@@ -878,8 +892,8 @@ class Window(Adw.ApplicationWindow):
                 vel[n.path][0] = 0
             if abs(vel[n.path][1]) < 0.08:
                 vel[n.path][1] = 0
-            vel[n.path][0] = max(-5, min(5, vel[n.path][0]))
-            vel[n.path][1] = max(-5, min(5, vel[n.path][1]))
+            vel[n.path][0] = max(-3, min(3, vel[n.path][0]))
+            vel[n.path][1] = max(-3, min(3, vel[n.path][1]))
             pos[n.path][0] = max(30, min(w - 30, pos[n.path][0] + vel[n.path][0]))
             pos[n.path][1] = max(30, min(h - 30, pos[n.path][1] + vel[n.path][1]))
 
@@ -905,10 +919,9 @@ class Window(Adw.ApplicationWindow):
             self.graph_area.queue_draw()
 
     def _draw_graph(self, _area, cr, width, height):
-        import math
-        p = self.theme.palette
         notes, edges = self._graph_data()
         if not notes:
+            p = self.theme.palette
             c = hex_rgba(p["onSurfaceVariant"], 0.9)
             cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
             cr.select_font_face("monospace"); cr.set_font_size(13)
@@ -917,8 +930,29 @@ class Window(Adw.ApplicationWindow):
             cr.move_to(width / 2 - ext.width / 2, height / 2)
             cr.show_text(msg)
             return
-        if not self._graph_pos:
-            self._graph_step()
+        if getattr(self, "_graph_needs_settle", False):
+            # Run the simulation to rest before painting a single frame:
+            # the graph opens already settled instead of jiggling.
+            if self._graph_pos and all(n.path in self._graph_pos for n in notes):
+                # Reopening the same graph: keep the exact settled layout.
+                self._graph_alpha = 0.0
+                self._graph_needs_settle = False
+            else:
+                self._graph_alpha = 1.0 if not self._graph_pos else max(
+                    getattr(self, "_graph_alpha", 0), 0.35)
+                for _ in range(140):
+                    self._graph_step(width, height)
+                    if self._graph_alpha <= 0.012:
+                        break
+                for v in self._graph_vel.values():
+                    v[0] = v[1] = 0.0
+                self._graph_alpha = 0.0
+                self._graph_needs_settle = False
+        return self._paint_graph(cr, width, height, notes, edges)
+
+    def _paint_graph(self, cr, width, height, notes, edges):
+        import math
+        p = self.theme.palette
         pos = {k: self._graph_to_screen(v[0], v[1])
                for k, v in self._graph_pos.items()}
         self._graph_nodes = [(n, pos[n.path][0], pos[n.path][1])
