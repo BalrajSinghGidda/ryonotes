@@ -40,6 +40,20 @@ def css_for(p: dict) -> bytes:
     .ryo-path {{ background: {p['surfaceContainer']}; color: {p['onSurfaceVariant']};
         border: 1px solid {p['outlineVariant']}; border-radius: 6px;
         padding: 6px 14px; font-family: monospace; font-size: 10pt; }}
+    .ryo-tabbar {{ padding: 4px 10px 0 10px; }}
+    .ryo-tab {{ background: {p['surfaceContainerLow']};
+        border: 1px solid {p['outlineVariant']}; border-bottom: none;
+        border-radius: 6px 6px 0 0; padding: 2px 4px 2px 10px; }}
+    .ryo-tab-active {{ background: {p['surfaceContainer']};
+        border-color: {p['primary']}; color: {p['onSurface']}; }}
+    .ryo-tab-btn {{ background: transparent; border: none; box-shadow: none;
+        padding: 2px; min-height: 0; min-width: 0; font-size: 10pt;
+        color: {p['onSurfaceVariant']}; }}
+    .ryo-tab-active .ryo-tab-btn {{ color: {p['onSurface']}; }}
+    .ryo-tab-close {{ background: transparent; border: none; box-shadow: none;
+        padding: 2px 5px; min-height: 0; min-width: 0;
+        color: {p['outline']}; }}
+    .ryo-tab-close:hover {{ color: {p['error']}; }}
     .ryo-sidebar {{ background: {p['background']};
         border-right: 1px solid {p['outlineVariant']}; padding: 12px 10px; }}
     .ryo-search {{ background: {p['surfaceContainerLow']};

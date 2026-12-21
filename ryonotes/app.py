@@ -11,7 +11,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .theme import ThemeWatcher
 from .preview import render as render_preview
-from .vault import LocalVault
+from .vault import LocalVault, Note
 from . import trilium as trilium_mod
 
 APP_ID = "dev.ryoku.ryonotes"
@@ -52,6 +52,17 @@ class Window(Adw.ApplicationWindow):
         self._collapsed_folders = set(self._ui_state.get("collapsed_folders", []))
         self._trilium_expanded = set(self._ui_state.get("trilium_expanded", []))
         self.mode = self._ui_state.get("mode", "local")
+        self._tabs = []
+        for rel in self._ui_state.get("open_tabs", []):
+            path = DEFAULT_VAULT / rel
+            if path.is_file() and all(t["path"] != path for t in self._tabs):
+                self._tabs.append({"path": path, "cursor": 0, "scroll": 0.0})
+        active_rel = self._ui_state.get("active_tab")
+        self._active_tab = next(
+            (i for i, t in enumerate(self._tabs)
+             if str(t["path"].relative_to(DEFAULT_VAULT)) == active_rel), 0)
+        if not self._tabs:
+            self._active_tab = -1
         self._trilium_selected = None  # (noteId, title)
         self._sync_running = False
         self._sync_timer = None
@@ -82,6 +93,8 @@ class Window(Adw.ApplicationWindow):
         self._populate()
         if self.mode == "trilium":
             self._set_mode("trilium")
+        if self._tabs:
+            self._load_tab(self._active_tab)
         self._trilium_refresh()
         GLib.timeout_add_seconds(15, self._auto_sync_tick)
 
@@ -267,6 +280,13 @@ class Window(Adw.ApplicationWindow):
             if hasattr(self, "_sidebar_scroll") else True,
             "mode": self.mode,
             "collapsed_sections": self._ui_state.get("collapsed_sections", []),
+            "open_tabs": [str(t["path"].relative_to(DEFAULT_VAULT))
+                          for t in getattr(self, "_tabs", [])],
+            "active_tab": (str(self._tabs[self._active_tab]["path"]
+                               .relative_to(DEFAULT_VAULT))
+                           if getattr(self, "_tabs", [])
+                           and 0 <= self._active_tab < len(self._tabs)
+                           else None),
         }, indent=2))
 
     def toggle_sidebar(self):
@@ -294,6 +314,14 @@ class Window(Adw.ApplicationWindow):
         ruler.set_draw_func(self._draw_ruler)
         self.draw_areas.append(ruler)
         frame.append(ruler)
+        self.tab_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4,
+                               css_classes=["ryo-tabbar"])
+        self.tab_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+            vscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.tab_scroll.set_child(self.tab_box)
+        frame.append(self.tab_scroll)
+        self._render_tabs()
         overlay = Gtk.Overlay(vexpand=True)
         grid = Gtk.DrawingArea()
         grid.set_draw_func(self._draw_grid)
@@ -961,22 +989,141 @@ class Window(Adw.ApplicationWindow):
             return
         self.open_note(row.note)
 
-    def open_note(self, note):
+    def _render_tabs(self):
+        if not hasattr(self, "tab_box"):
+            return
+        while (child := self.tab_box.get_first_child()) is not None:
+            self.tab_box.remove(child)
+        self.tab_scroll.set_visible(bool(self._tabs))
+        for i, tab in enumerate(self._tabs):
+            note = Note(tab["path"], DEFAULT_VAULT)
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
+                          css_classes=["ryo-tab"] +
+                          (["ryo-tab-active"] if i == self._active_tab else []))
+            label = Gtk.Label(label=note.title, ellipsize=Pango.EllipsizeMode.END)
+            label.set_max_width_chars(22)
+            btn = Gtk.Button(css_classes=["flat", "ryo-tab-btn"],
+                             tooltip_text=str(note.rel))
+            btn.set_child(label)
+            btn.connect("clicked", lambda _b, idx=i: self._switch_tab(idx))
+            box.append(btn)
+            close = Gtk.Button(label="×", css_classes=["flat", "ryo-tab-close"],
+                               tooltip_text="Close tab (Ctrl+W)")
+            close.connect("clicked", lambda _b, idx=i: self.close_tab(idx))
+            box.append(close)
+            self.tab_box.append(box)
+
+    def _capture_tab_state(self):
+        if not (0 <= self._active_tab < len(self._tabs)):
+            return
+        if not hasattr(self, "editor"):
+            return
+        buf = self.editor.get_buffer()
+        self._tabs[self._active_tab]["cursor"] = buf.get_property("cursor-position")
+        self._tabs[self._active_tab]["scroll"] = \
+            self.edit_scroll.get_vadjustment().get_value()
+
+    def _load_tab(self, index):
+        tab = self._tabs[index]
+        note = Note(tab["path"], DEFAULT_VAULT)
+        self._active_tab = index
         if hasattr(self, "_panes"):
             self._show_pane("editor")
-        self.flush_save()
         self.current_note = note
         self.current_title = note.title.upper()
         self.loading = True
         self._disk_text = note.read()
-        self.editor.get_buffer().set_text(self._disk_text)
+        buf = self.editor.get_buffer()
+        buf.set_text(self._disk_text)
+        cursor = min(tab.get("cursor", 0), len(self._disk_text))
+        buf.place_cursor(buf.get_iter_at_offset(cursor))
         self.loading = False
         self._watch_note(note)
         self.path_label.set_label(f"🗀  {note.path}")
         self._update_status("opened")
         self._populate(select=note.path)
         self.refresh_preview()
+        self._render_tabs()
+        self._save_ui_state()
         self._queue_redraw()
+        scroll = tab.get("scroll", 0.0)
+        GLib.idle_add(lambda: self.edit_scroll.get_vadjustment().set_value(scroll))
+
+    def _switch_tab(self, index):
+        if index == self._active_tab or not (0 <= index < len(self._tabs)):
+            if hasattr(self, "_panes"):
+                self._show_pane("editor")
+            return
+        self._capture_tab_state()
+        self.flush_save()
+        self._load_tab(index)
+
+    def close_tab(self, index=None):
+        if not self._tabs:
+            return
+        if index is None:
+            index = self._active_tab
+        if not (0 <= index < len(self._tabs)):
+            return
+        if index != self._active_tab:
+            del self._tabs[index]
+            if index < self._active_tab:
+                self._active_tab -= 1
+            self._render_tabs()
+            self._save_ui_state()
+            return
+        self.flush_save()
+        del self._tabs[index]
+        self.current_note = None
+        if self._tabs:
+            self._load_tab(min(index, len(self._tabs) - 1))
+        else:
+            self._active_tab = -1
+            self._show_welcome()
+
+    def cycle_tab(self, step=1):
+        if len(self._tabs) < 2:
+            return
+        self._switch_tab((self._active_tab + step) % len(self._tabs))
+
+    def _show_welcome(self):
+        self.current_note = None
+        self.current_title = "WELCOME"
+        self._disk_text = None
+        if self._note_monitor is not None:
+            self._note_monitor.cancel()
+            self._note_monitor = None
+        self.loading = True
+        self.editor.get_buffer().set_text(SAMPLE)
+        self.loading = False
+        self.path_label.set_label(f"🗀  {DEFAULT_VAULT}")
+        if hasattr(self, "_panes"):
+            self._show_pane("editor")
+        self._populate()
+        self._render_tabs()
+        self._save_ui_state()
+        self._queue_redraw()
+
+    def _retarget_tab(self, old_path, new_path):
+        for tab in self._tabs:
+            if tab["path"] == old_path:
+                tab["path"] = new_path
+        self._render_tabs()
+        self._save_ui_state()
+
+    def open_note(self, note):
+        if hasattr(self, "_panes"):
+            self._show_pane("editor")
+        if self.current_note is not None and note.path == self.current_note.path:
+            return
+        self._capture_tab_state()
+        self.flush_save()
+        for i, tab in enumerate(self._tabs):
+            if tab["path"] == note.path:
+                self._load_tab(i)
+                return
+        self._tabs.append({"path": note.path, "cursor": 0, "scroll": 0.0})
+        self._load_tab(len(self._tabs) - 1)
 
     def _watch_note(self, note):
         if self._note_monitor is not None:
@@ -1134,7 +1281,7 @@ class Window(Adw.ApplicationWindow):
                          f"[[{title}" + r"\1", t, flags=_re.I)
             if t2 != t:
                 other.write(t2)
-        from .vault import Note
+        self._retarget_tab(note.path, new_path)
         self.current_note = Note(new_path, DEFAULT_VAULT)
         self.current_title = title.upper()
         self._disk_text = text
@@ -1698,7 +1845,7 @@ class Window(Adw.ApplicationWindow):
                 if t2 != t:
                     note.write(t2)
             dialog.close()
-            from .vault import Note
+            self._retarget_tab(old.path, new_path)
             note = Note(new_path, DEFAULT_VAULT)
             self.current_note = None
             self._populate(select=new_path)
@@ -1712,17 +1859,22 @@ class Window(Adw.ApplicationWindow):
     def delete_note(self):
         if self.current_note is None:
             return
+        self.flush_save()
+        if self.current_note is None:
+            return
+        path = self.current_note.path
         self.vault.trash(self.current_note)
+        index = next((i for i, t in enumerate(self._tabs)
+                      if t["path"] == path), self._active_tab)
+        if 0 <= index < len(self._tabs):
+            del self._tabs[index]
         self.current_note = None
-        self.current_title = "WELCOME"
-        self.loading = True
-        self.editor.get_buffer().set_text(SAMPLE)
-        self.loading = False
-        self._populating = False
-        self.path_label.set_label(f"🗀  {DEFAULT_VAULT}")
+        if self._tabs:
+            self._load_tab(min(max(index, 0), len(self._tabs) - 1))
+        else:
+            self._active_tab = -1
+            self._show_welcome()
         self._populate()
-        self._queue_redraw()
-
 
 class App(Adw.Application):
     def __init__(self):
@@ -1741,7 +1893,12 @@ class App(Adw.Application):
                           ("<Control>backslash", win.toggle_sidebar),
                           ("<Control>r", win.rename_note),
                           ("F2", win.rename_note),
-                          ("<Control>g", win.toggle_graph)):
+                          ("<Control>g", win.toggle_graph),
+                          ("<Control>w", win.close_tab),
+                          ("<Control>Tab", lambda: win.cycle_tab(1)),
+                          ("<Control><Shift>Tab", lambda: win.cycle_tab(-1)),
+                          ("<Control>Page_Down", lambda: win.cycle_tab(1)),
+                          ("<Control>Page_Up", lambda: win.cycle_tab(-1))):
             action = Gio.SimpleAction.new(accel, None)
             action.connect("activate", lambda *_a, f=fn: f())
             self.add_action(action)

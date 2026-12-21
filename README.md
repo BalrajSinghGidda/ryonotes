@@ -19,7 +19,8 @@ Ryonotes is built to belong on Ryoku: it follows the Ryofiles shape language (nu
 - **Quick capture** — a global keybind appends a timestamped line to today's daily note, updating it live if it's open
 - **Rename that sticks** — rename a note and the file, its `# H1`, and every `[[wikilink]]` pointing at it update together; editing the H1 auto-renames the file on autosave
 - **Folder view** — click a folder to see its subfolders and note previews in the main pane
-- **Safe delete** — trashed notes go to `~/Notes/.trash`, never hard-deleted
+- **Tabs** — open multiple notes at once; tabs, cursor, and scroll position are remembered across restarts
+- **Safe delete** — trashed notes go to `~/Notes/.trash`, visible in the sidebar with restore and clear-trash
 
 ## Graph view
 
@@ -36,7 +37,7 @@ Ryonotes is built to belong on Ryoku: it follows the Ryofiles shape language (nu
 
 ## The shell remembers
 
-Collapsible sidebar, collapsible sidebar sections, and tree traversal on both sides are remembered across refresh, mode switches, and restarts.
+Collapsible sidebar, collapsible sidebar sections, open tabs, and tree traversal on both sides are remembered across refresh, mode switches, and restarts.
 
 ## Keyboard shortcuts
 
@@ -49,6 +50,8 @@ Collapsible sidebar, collapsible sidebar sections, and tree traversal on both si
 | `Ctrl+D` | Today's daily note |
 | `Ctrl+R` / `F2` | Rename note |
 | `Ctrl+G` | Graph view |
+| `Ctrl+W` | Close tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+\` | Show / hide sidebar |
 | `Super+Shift+N` | Quick-capture to today's daily note |
 
