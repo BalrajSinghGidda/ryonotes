@@ -109,6 +109,21 @@ def css_for(p: dict) -> bytes:
     .ryo-section-btn {{ background: transparent; border: none;
         box-shadow: none; padding: 0; margin: 0; min-height: 0; }}
     .ryo-section-btn:hover {{ background: {p['surfaceContainerLow']}; }}
+    .ryo-path:hover {{ border-color: {p['primary']}; color: {p['onSurface']}; }}
+    .ryo-welcome-mark {{ font-size: 44pt; font-weight: 700;
+        color: {p['primary']}; }}
+    .ryo-welcome-title {{ font-family: monospace; font-size: 30pt;
+        font-weight: 700; letter-spacing: 8px; color: {p['onSurface']}; }}
+    .ryo-welcome-sub {{ font-size: 12pt; color: {p['onSurfaceVariant']}; }}
+    .ryo-welcome-section {{ font-family: monospace; font-size: 10pt;
+        letter-spacing: 3px; color: {p['primary']}; margin-top: 18px; }}
+    .ryo-welcome-btn {{ background: {p['surfaceContainer']};
+        border: 1px solid {p['outlineVariant']}; border-radius: 6px;
+        padding: 8px 14px; font-family: monospace; font-size: 10pt;
+        color: {p['onSurface']}; }}
+    .ryo-welcome-btn:hover {{ border-color: {p['primary']};
+        background: {p['surfaceContainerHigh']}; }}
+    .ryo-welcome-jp {{ color: {p['outline']}; margin-top: 24px; }}
     .ryo-folder-title {{ font-family: monospace; font-size: 16pt;
         color: {p['primary']}; margin-bottom: 10px; }}
     .ryo-folder-note {{ font-size: 12pt; }}

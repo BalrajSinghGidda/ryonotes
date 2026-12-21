@@ -8,7 +8,7 @@ Ryonotes is built to belong on Ryoku: it follows the Ryofiles shape language (nu
 
 ## Local vault
 
-- **Plain markdown** — notes are `*.md` files in `~/Notes`, read recursively, shown as a collapsible folder tree
+- **Plain markdown** — notes are `*.md` files in your vault folder (`~/Notes` by default; click the path pill or 05 VAULT → Open folder… to switch folders, recent vaults remembered), read recursively, shown as a collapsible folder tree
 - **Live system palette** — watches `~/.cache/ryoku/colors.json` and recolors with the desktop; no hard-coded hex
 - **Autosave** — saves shortly after you stop typing, with atomic writes and a guard against clobbering external changes (conflicts are stashed, never silently lost)
 - **Search** — filters live across note titles *and* contents
@@ -19,6 +19,7 @@ Ryonotes is built to belong on Ryoku: it follows the Ryofiles shape language (nu
 - **Quick capture** — a global keybind appends a timestamped line to today's daily note, updating it live if it's open
 - **Rename that sticks** — rename a note and the file, its `# H1`, and every `[[wikilink]]` pointing at it update together; editing the H1 auto-renames the file on autosave
 - **Folder view** — click a folder to see its subfolders and note previews in the main pane
+- **Welcome screen** — big 力, quick actions, and recent notes when no tab is open
 - **Tabs** — open multiple notes at once; tabs, cursor, and scroll position are remembered across restarts
 - **Safe delete** — trashed notes go to `~/Notes/.trash`, visible in the sidebar with restore and clear-trash
 

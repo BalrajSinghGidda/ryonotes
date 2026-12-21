@@ -13,7 +13,18 @@ from gi.repository import Adw, Gdk, Gio, Gtk
 from .theme import ThemeWatcher
 from .vault import LocalVault
 
-VAULT = Path.home() / "Notes"
+def _vault() -> Path:
+    # Follow the vault chosen in the main window (ui-state), else ~/Notes.
+    import json
+    try:
+        state = json.loads((Path.home() / ".config" / "ryonotes"
+                            / "ui-state.json").read_text())
+        path = Path(state.get("vault", "")).expanduser()
+        if path.is_dir():
+            return path
+    except Exception:  # noqa: BLE001
+        pass
+    return Path.home() / "Notes"
 
 
 class CaptureWindow(Adw.ApplicationWindow):
@@ -51,7 +62,7 @@ class CaptureWindow(Adw.ApplicationWindow):
     def _save(self, *_args):
         text = self.entry.get_text().strip()
         if text:
-            vault = LocalVault(VAULT)
+            vault = LocalVault(_vault())
             note = vault.daily()
             stamp = time.strftime("%H:%M")
             # Append-only: never clobber edits the main window may be making.

@@ -16,16 +16,6 @@ from . import trilium as trilium_mod
 
 APP_ID = "dev.ryoku.ryonotes"
 DEFAULT_VAULT = Path.home() / "Notes"
-SAMPLE = """# Welcome to Ryonotes
-
-Phase 0 proof of concept, now in the Ryofiles shape language:
-numbered sections, ruler ticks, plus-grid, barcode footer.
-
-- Sidebar lists markdown notes from ~/Notes
-- Colors come from the system palette and recolor live
-- Preview, search and autosave are phase 1
-- Trilium sync is phase 3
-"""
 
 
 def hex_rgba(h: str, a: float = 1.0):
@@ -40,7 +30,11 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title="Ryonotes",
                          default_width=1280, default_height=800)
         self.add_css_class("ryo-window")
-        self.vault = LocalVault(DEFAULT_VAULT)
+        self._ui_state = self._load_ui_state()
+        vault_path = Path(self._ui_state.get("vault", DEFAULT_VAULT)).expanduser()
+        if not vault_path.is_dir():
+            vault_path = DEFAULT_VAULT
+        self.vault = LocalVault(vault_path)
         self.current_title = "WELCOME"
         self.current_note = None
         self.loading = False
@@ -48,19 +42,18 @@ class Window(Adw.ApplicationWindow):
         self._disk_text = None
         self._note_monitor = None
         self.save_timer = None
-        self._ui_state = self._load_ui_state()
         self._collapsed_folders = set(self._ui_state.get("collapsed_folders", []))
         self._trilium_expanded = set(self._ui_state.get("trilium_expanded", []))
         self.mode = self._ui_state.get("mode", "local")
         self._tabs = []
         for rel in self._ui_state.get("open_tabs", []):
-            path = DEFAULT_VAULT / rel
+            path = self.vault.root / rel
             if path.is_file() and all(t["path"] != path for t in self._tabs):
                 self._tabs.append({"path": path, "cursor": 0, "scroll": 0.0})
         active_rel = self._ui_state.get("active_tab")
         self._active_tab = next(
             (i for i, t in enumerate(self._tabs)
-             if str(t["path"].relative_to(DEFAULT_VAULT)) == active_rel), 0)
+             if str(t["path"].relative_to(self.vault.root)) == active_rel), 0)
         if not self._tabs:
             self._active_tab = -1
         self._trilium_selected = None  # (noteId, title)
@@ -95,6 +88,8 @@ class Window(Adw.ApplicationWindow):
             self._set_mode("trilium")
         if self._tabs:
             self._load_tab(self._active_tab)
+        else:
+            self._show_welcome()
         self._trilium_refresh()
         GLib.timeout_add_seconds(15, self._auto_sync_tick)
 
@@ -114,8 +109,10 @@ class Window(Adw.ApplicationWindow):
         left.append(side_btn)
         bar.set_start_widget(left)
 
-        self.path_label = Gtk.Label(label=f"🗀  {DEFAULT_VAULT}",
-                                    css_classes=["ryo-path"])
+        self.path_label = Gtk.Button(label=f"🗀  {self.vault.root}",
+                                     css_classes=["ryo-path"],
+                                     tooltip_text="Open a different folder as vault")
+        self.path_label.connect("clicked", lambda *_: self._open_vault_dialog())
         bar.set_center_widget(self.path_label)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -224,9 +221,8 @@ class Window(Adw.ApplicationWindow):
         self._collapsible(self.local_box, "03", "TAGS", "札", self.tags_box)
         self.backlinks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self._collapsible(self.local_box, "04", "BACKLINKS", "戻", self.backlinks_box)
-        self.vault_label = Gtk.Label(label=f"— {DEFAULT_VAULT.name}",
-                                     xalign=0, css_classes=["ryo-note-sub"])
-        self._collapsible(self.local_box, "05", "VAULT", "蔵", self.vault_label)
+        self.vault_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._collapsible(self.local_box, "05", "VAULT", "蔵", self.vault_box)
         self.trash_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self._collapsible(self.local_box, "06", "TRASH", "捨", self.trash_box)
         box.append(self.local_box)
@@ -279,11 +275,13 @@ class Window(Adw.ApplicationWindow):
             "sidebar": self._sidebar_scroll.get_visible()
             if hasattr(self, "_sidebar_scroll") else True,
             "mode": self.mode,
+            "vault": str(self.vault.root),
+            "recent_vaults": self._ui_state.get("recent_vaults", []),
             "collapsed_sections": self._ui_state.get("collapsed_sections", []),
-            "open_tabs": [str(t["path"].relative_to(DEFAULT_VAULT))
+            "open_tabs": [str(t["path"].relative_to(self.vault.root))
                           for t in getattr(self, "_tabs", [])],
             "active_tab": (str(self._tabs[self._active_tab]["path"]
-                               .relative_to(DEFAULT_VAULT))
+                               .relative_to(self.vault.root))
                            if getattr(self, "_tabs", [])
                            and 0 <= self._active_tab < len(self._tabs)
                            else None),
@@ -331,7 +329,7 @@ class Window(Adw.ApplicationWindow):
                                    left_margin=44, right_margin=44,
                                    top_margin=28, bottom_margin=28,
                                    css_classes=["ryo-editor"])
-        self.editor.get_buffer().set_text(SAMPLE)
+        self.editor.get_buffer().set_text("")
         self.editor.get_buffer().connect("changed", self._on_edit)
         self.preview = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                     editable=False, cursor_visible=False,
@@ -397,6 +395,13 @@ class Window(Adw.ApplicationWindow):
             self.graph_kind_box.append(b)
         self.graph_kind_box.set_visible(False)
         overlay.add_overlay(self.graph_kind_box)
+        self.welcome_scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        self.welcome_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.welcome_box.set_margin_start(56); self.welcome_box.set_margin_end(56)
+        self.welcome_box.set_margin_top(48); self.welcome_box.set_margin_bottom(48)
+        self.welcome_scroll.set_child(self.welcome_box)
+        self.welcome_scroll.set_visible(False)
+        overlay.add_overlay(self.welcome_scroll)
         frame.append(overlay)
         return frame
 
@@ -549,11 +554,12 @@ class Window(Adw.ApplicationWindow):
                             [(f"— {n.title}", lambda n=n: self.open_note(n))
                              for n in backs],
                             "— nothing links here")
+        self._fill_vault_box()
         self._fill_trash_box()
         total = len(self.vault.notes())
         self.count_label.set_label(f"{len(self.notes)} · {total}")
         if self.current_note is None:
-            self.status.set_label(f"{total} notes · {DEFAULT_VAULT} · Ctrl+N new")
+            self.status.set_label(f"{total} notes · {self.vault.root} · Ctrl+N new")
 
     def _fill_trash_box(self):
         while (child := self.trash_box.get_first_child()) is not None:
@@ -623,12 +629,16 @@ class Window(Adw.ApplicationWindow):
         dlg.present(self)
 
     def _show_pane(self, which):
+        if which == "editor" and self.current_note is None:
+            which = "welcome"
         self._panes.set_visible(which == "editor")
         self.folder_scroll.set_visible(which == "folder")
         self.graph_area.set_visible(which == "graph")
+        self.welcome_scroll.set_visible(which == "welcome")
         self.graph_kind_box.set_visible(
             which == "graph" and self.mode == "trilium")
         if which == "graph":
+            self.current_title = "GRAPH"
             # Keep the settled layout between visits; _draw_graph
             # pre-settles before first paint so opening never jiggles.
             self._graph_zoom = 1.0
@@ -641,6 +651,125 @@ class Window(Adw.ApplicationWindow):
             if self._graph_timer is None:
                 self._graph_timer = GLib.timeout_add(16, self._graph_tick)  # ~60fps
             self.graph_area.queue_draw()
+        elif which == "editor" and self.current_note is not None:
+            self.current_title = self.current_note.title.upper()
+            self._update_status("opened")
+        elif which == "welcome":
+            self.current_title = "WELCOME"
+            self._build_welcome()
+            total = len([n for n in self.vault.notes()
+                         if not str(n.rel).startswith("trilium/")])
+            self.status.set_label(
+                f"{total} notes · {self.vault.root} · Ctrl+N new")
+        self._queue_redraw()
+
+    def _build_welcome(self):
+        while (c := self.welcome_box.get_first_child()) is not None:
+            self.welcome_box.remove(c)
+        box = self.welcome_box
+        box.append(Gtk.Label(label="力", xalign=0,
+                             css_classes=["ryo-welcome-mark"]))
+        box.append(Gtk.Label(label="RYONOTES", xalign=0,
+                             css_classes=["ryo-welcome-title"]))
+        box.append(Gtk.Label(
+            label="Notes native to Ryoku — lithic style, system palette,\n"
+                  "plain markdown, yours forever.",
+            xalign=0, wrap=True, css_classes=["ryo-welcome-sub"]))
+        box.append(Gtk.Label(label=f"🗀  {self.vault.root}", xalign=0,
+                             css_classes=["ryo-note-sub"]))
+        actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
+                              max_children_per_line=4, min_children_per_line=1,
+                              column_spacing=8, row_spacing=8)
+        for label, fn in (("＋ New note", self.new_note),
+                          ("▦ Today's daily", self.open_daily),
+                          ("🗀 Open folder…", self._open_vault_dialog),
+                          ("◎ Graph", self.toggle_graph)):
+            btn = Gtk.Button(label=label, css_classes=["ryo-welcome-btn"])
+            btn.connect("clicked", lambda *_a, f=fn: f())
+            actions.append(btn)
+        box.append(actions)
+        recent = [n for n in self.vault.recent(12)
+                  if not str(n.rel).startswith("trilium/")][:5]
+        if recent:
+            box.append(Gtk.Label(label="§ RECENT 近", xalign=0,
+                                 css_classes=["ryo-welcome-section"]))
+            for note in recent:
+                btn = Gtk.Button(label=f"— {note.title}",
+                                 css_classes=["ryo-link-btn", "ryo-folder-note"],
+                                 halign=Gtk.Align.START)
+                btn.connect("clicked", lambda *_a, n=note: self.open_note(n))
+                box.append(btn)
+        box.append(Gtk.Label(
+            label="Ctrl+N new · Ctrl+D daily · Ctrl+G graph · Ctrl+W close tab\n"
+                  "Ctrl+Tab switch tab · Super+Shift+N quick-capture",
+            xalign=0, css_classes=["ryo-note-sub"]))
+        box.append(Gtk.Label(label="力と美のために", xalign=0,
+                             css_classes=["ryo-welcome-jp"]))
+
+    def _fill_vault_box(self):
+        if not hasattr(self, "vault_box"):
+            return
+        while (c := self.vault_box.get_first_child()) is not None:
+            self.vault_box.remove(c)
+        label = Gtk.Label(label=f"— {self.vault.root}", xalign=0,
+                          ellipsize=Pango.EllipsizeMode.START,
+                          css_classes=["ryo-note-sub"])
+        label.set_tooltip_text(str(self.vault.root))
+        self.vault_box.append(label)
+        btn = Gtk.Button(label="🗀 Open folder…", css_classes=["ryo-link-btn"],
+                         halign=Gtk.Align.START,
+                         tooltip_text="Use a different folder as the vault")
+        btn.connect("clicked", lambda *_: self._open_vault_dialog())
+        self.vault_box.append(btn)
+        for raw in self._ui_state.get("recent_vaults", []):
+            path = Path(raw)
+            if path == self.vault.root or not path.is_dir():
+                continue
+            btn = Gtk.Button(label=f"↩ {path.name}",
+                             css_classes=["ryo-link-btn"],
+                             halign=Gtk.Align.START, tooltip_text=str(path))
+            btn.connect("clicked", lambda *_a, p=path: self.switch_vault(p))
+            self.vault_box.append(btn)
+
+    def _open_vault_dialog(self):
+        dialog = Gtk.FileDialog(title="Open folder as vault", modal=True)
+        dialog.set_initial_folder(Gio.File.new_for_path(str(self.vault.root)))
+        def done(dlg, result):
+            try:
+                folder = dlg.select_folder_finish(result)
+            except GLib.Error:
+                return  # cancelled
+            if folder is not None and folder.get_path():
+                self.switch_vault(Path(folder.get_path()))
+        dialog.select_folder(self, None, done)
+
+    def switch_vault(self, path):
+        path = Path(path).expanduser()
+        if not path.is_dir() or path == self.vault.root:
+            return
+        self.flush_save()
+        recents = [str(self.vault.root)] + [
+            r for r in self._ui_state.get("recent_vaults", [])
+            if r not in (str(self.vault.root), str(path))]
+        self._ui_state["recent_vaults"] = recents[:5]
+        self.vault = LocalVault(path)
+        self._tabs = []
+        self._active_tab = -1
+        self.current_note = None
+        self._disk_text = None
+        if self._note_monitor is not None:
+            self._note_monitor.cancel()
+            self._note_monitor = None
+        self._graph_pos = {}; self._graph_vel = {}
+        self._graph_layout_key = None
+        self._graph_cache = None
+        self.search.set_text("")
+        if self.mode != "local":
+            self._set_mode("local")
+        self.path_label.set_label(f"🗀  {self.vault.root}")
+        self._populate()
+        self._show_welcome()
+        self.status.set_label(f"vault · {self.vault.root}")
 
     def open_folder_view(self, folder):
         self.flush_save()
@@ -682,7 +811,6 @@ class Window(Adw.ApplicationWindow):
             self._show_pane("editor")
         else:
             self.flush_save()
-            self.current_title = "GRAPH"
             self._show_pane("graph")
 
     def _graph_data(self):
@@ -1030,7 +1158,7 @@ class Window(Adw.ApplicationWindow):
             self.tab_box.remove(child)
         self.tab_scroll.set_visible(bool(self._tabs))
         for i, tab in enumerate(self._tabs):
-            note = Note(tab["path"], DEFAULT_VAULT)
+            note = Note(tab["path"], self.vault.root)
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
                           css_classes=["ryo-tab"] +
                           (["ryo-tab-active"] if i == self._active_tab else []))
@@ -1059,7 +1187,7 @@ class Window(Adw.ApplicationWindow):
 
     def _load_tab(self, index):
         tab = self._tabs[index]
-        note = Note(tab["path"], DEFAULT_VAULT)
+        note = Note(tab["path"], self.vault.root)
         self._active_tab = index
         if hasattr(self, "_panes"):
             self._show_pane("editor")
@@ -1128,13 +1256,13 @@ class Window(Adw.ApplicationWindow):
             self._note_monitor.cancel()
             self._note_monitor = None
         self.loading = True
-        self.editor.get_buffer().set_text(SAMPLE)
+        self.editor.get_buffer().set_text("")
         self.loading = False
-        self.path_label.set_label(f"🗀  {DEFAULT_VAULT}")
-        if hasattr(self, "_panes"):
-            self._show_pane("editor")
+        self.path_label.set_label(f"🗀  {self.vault.root}")
         self._populate()
         self._render_tabs()
+        if hasattr(self, "_panes"):
+            self._show_pane("welcome")
         self._save_ui_state()
         self._queue_redraw()
 
@@ -1316,7 +1444,7 @@ class Window(Adw.ApplicationWindow):
             if t2 != t:
                 other.write(t2)
         self._retarget_tab(note.path, new_path)
-        self.current_note = Note(new_path, DEFAULT_VAULT)
+        self.current_note = Note(new_path, self.vault.root)
         self.current_title = title.upper()
         self._disk_text = text
         self._populate(select=new_path)
@@ -1558,7 +1686,7 @@ class Window(Adw.ApplicationWindow):
                 md = trilium_mod.html_to_md(html)
                 slug = _re.sub(r"[^a-z0-9]+", "-",
                                meta.get("title", "trilium-note").lower()).strip("-")
-                folder = DEFAULT_VAULT / "trilium"
+                folder = self.vault.root / "trilium"
                 folder.mkdir(parents=True, exist_ok=True)
                 path = folder / f"{slug or 'trilium-note'}.md"
                 if path.exists() and f"trilium_id: {meta['noteId']}" in path.read_text(encoding="utf-8", errors="ignore"):
@@ -1665,7 +1793,7 @@ class Window(Adw.ApplicationWindow):
                 if state_path.exists():
                     state = _json.loads(state_path.read_text())
                 pulled = pushed = conflicts = 0
-                folder = DEFAULT_VAULT / "trilium"
+                folder = self.vault.root / "trilium"
                 paths = [q for q in sorted(folder.glob("*.md"))
                          if ".conflict-" not in q.name] if folder.exists() else []
                 for path in paths:
@@ -1798,7 +1926,7 @@ class Window(Adw.ApplicationWindow):
         if self.current_note is None:
             return None
         parent = self.current_note.path.parent
-        rel = parent.relative_to(DEFAULT_VAULT)
+        rel = parent.relative_to(self.vault.root)
         return None if str(rel) == "." else rel
 
     def new_note(self):
@@ -1880,7 +2008,7 @@ class Window(Adw.ApplicationWindow):
                     note.write(t2)
             dialog.close()
             self._retarget_tab(old.path, new_path)
-            note = Note(new_path, DEFAULT_VAULT)
+            note = Note(new_path, self.vault.root)
             self.current_note = None
             self._populate(select=new_path)
             self.open_note(note)
