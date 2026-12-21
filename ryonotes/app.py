@@ -117,6 +117,10 @@ class Window(Adw.ApplicationWindow):
                                 tooltip_text="New folder here (Ctrl+Shift+N)")
         folder_btn.connect("clicked", lambda *_: self._new_folder_dispatch())
         create.append(folder_btn)
+        del_btn = Gtk.Button(icon_name="user-trash-symbolic", css_classes=["flat"],
+                             tooltip_text="Move note to trash (Ctrl+Delete)")
+        del_btn.connect("clicked", lambda *_: self.delete_note())
+        create.append(del_btn)
         actions.append(create)
         actions.append(Gtk.Separator(
             orientation=Gtk.Orientation.VERTICAL,
@@ -139,14 +143,6 @@ class Window(Adw.ApplicationWindow):
         self.view_btn.connect("clicked", lambda *_: self.cycle_view())
         navigate.append(self.view_btn)
         actions.append(navigate)
-        actions.append(Gtk.Separator(
-            orientation=Gtk.Orientation.VERTICAL,
-            css_classes=["ryo-topbar-sep"]))
-
-        del_btn = Gtk.Button(icon_name="user-trash-symbolic", css_classes=["flat"],
-                             tooltip_text="Move note to trash (Ctrl+Delete)")
-        del_btn.connect("clicked", lambda *_: self.delete_note())
-        actions.append(del_btn)
         bar.set_end_widget(actions)
         return bar
 
