@@ -87,51 +87,67 @@ class Window(Adw.ApplicationWindow):
 
     # -- chrome ---------------------------------------------------------
     def _topbar(self):
-        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14,
-                      css_classes=["ryo-topbar"])
+        bar = Gtk.CenterBox(css_classes=["ryo-topbar"])
+
+        left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         logo = Gtk.Box(spacing=8)
         logo.append(Gtk.Label(label="力", css_classes=["ryo-logo-mark"]))
         logo.append(Gtk.Label(label="RYONOTES", css_classes=["ryo-logo"]))
-        bar.append(logo)
-        spacer = Gtk.Box(hexpand=True)
-        bar.append(spacer)
-        self.path_label = Gtk.Label(label=f"🗀  {DEFAULT_VAULT}",
-                                    css_classes=["ryo-path"])
-        bar.append(self.path_label)
-        bar.append(Gtk.Box(hexpand=True))
+        left.append(logo)
         side_btn = Gtk.Button(icon_name="sidebar-show-symbolic",
                               css_classes=["flat"],
                               tooltip_text="Toggle sidebar (Ctrl+\\)")
         side_btn.connect("clicked", lambda *_: self.toggle_sidebar())
-        bar.append(side_btn)
+        left.append(side_btn)
+        bar.set_start_widget(left)
+
+        self.path_label = Gtk.Label(label=f"🗀  {DEFAULT_VAULT}",
+                                    css_classes=["ryo-path"])
+        bar.set_center_widget(self.path_label)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+
+        create = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         new_btn = Gtk.Button(icon_name="list-add-symbolic", css_classes=["flat"],
                              tooltip_text="New note (Ctrl+N)")
         new_btn.connect("clicked", lambda *_: self._new_note_dispatch())
-        bar.append(new_btn)
+        create.append(new_btn)
         folder_btn = Gtk.Button(icon_name="folder-new-symbolic",
                                 css_classes=["flat"],
                                 tooltip_text="New folder here (Ctrl+Shift+N)")
         folder_btn.connect("clicked", lambda *_: self._new_folder_dispatch())
-        bar.append(folder_btn)
-        self.view_btn = Gtk.Button(icon_name="view-dual-symbolic",
-                                   css_classes=["flat"],
-                                   tooltip_text="Edit / split / preview (Ctrl+E)")
-        self.view_btn.connect("clicked", lambda *_: self.cycle_view())
-        bar.append(self.view_btn)
+        create.append(folder_btn)
+        actions.append(create)
+        actions.append(Gtk.Separator(
+            orientation=Gtk.Orientation.VERTICAL,
+            css_classes=["ryo-topbar-sep"]))
+
+        navigate = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         daily_btn = Gtk.Button(icon_name="x-office-calendar-symbolic",
                                css_classes=["flat"],
                                tooltip_text="Today's daily note (Ctrl+D)")
         daily_btn.connect("clicked", lambda *_: self.open_daily())
-        bar.append(daily_btn)
+        navigate.append(daily_btn)
         graph_btn = Gtk.Button(icon_name="network-workgroup-symbolic",
                                css_classes=["flat"],
                                tooltip_text="Graph view (Ctrl+G)")
         graph_btn.connect("clicked", lambda *_: self.toggle_graph())
-        bar.append(graph_btn)
+        navigate.append(graph_btn)
+        self.view_btn = Gtk.Button(icon_name="view-dual-symbolic",
+                                   css_classes=["flat"],
+                                   tooltip_text="Edit / split / preview (Ctrl+E)")
+        self.view_btn.connect("clicked", lambda *_: self.cycle_view())
+        navigate.append(self.view_btn)
+        actions.append(navigate)
+        actions.append(Gtk.Separator(
+            orientation=Gtk.Orientation.VERTICAL,
+            css_classes=["ryo-topbar-sep"]))
+
         del_btn = Gtk.Button(icon_name="user-trash-symbolic", css_classes=["flat"],
                              tooltip_text="Move note to trash (Ctrl+Delete)")
         del_btn.connect("clicked", lambda *_: self.delete_note())
-        bar.append(del_btn)
+        actions.append(del_btn)
+        bar.set_end_widget(actions)
         return bar
 
     def _collapsible(self, parent, num, name, kanji, content):

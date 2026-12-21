@@ -33,6 +33,8 @@ def css_for(p: dict) -> bytes:
     .ryo-window {{ background: {p['background']}; color: {p['onSurface']}; }}
     .ryo-topbar {{ background: {p['background']}; padding: 10px 14px;
         border-bottom: 1px solid {p['outlineVariant']}; }}
+    .ryo-topbar-sep {{ background: {p['outlineVariant']}; min-width: 1px;
+        margin-top: 6px; margin-bottom: 6px; }}
     .ryo-logo {{ font-family: monospace; font-weight: 700; letter-spacing: 3px; }}
     .ryo-logo-mark {{ color: {p['primary']}; font-weight: 700; }}
     .ryo-path {{ background: {p['surfaceContainer']}; color: {p['onSurfaceVariant']};
