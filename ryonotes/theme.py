@@ -17,6 +17,7 @@ FALLBACK = {
     "surfaceContainerLow": "#14140e", "surfaceContainerHigh": "#23231c",
     "surfaceContainerHighest": "#2e2e26",
     "outlineVariant": "#414136", "outline": "#8e8d7e",
+    "error": "#ffb4ab",
 }
 
 
