@@ -2467,8 +2467,8 @@ class App(Adw.Application):
     def do_activate(self):
         win = self.props.active_window or Window(self)
         win.present()
-        for accel, fn in (("<Control>n", win.new_note),
-                          ("<Control><Shift>n", win.new_folder),
+        for accel, fn in (("<Control>n", win._new_note_dispatch),
+                          ("<Control><Shift>n", win._new_folder_dispatch),
                           ("<Control>e", win.cycle_view),
                           ("<Control>Delete", win.delete_note),
                           ("<Control>s", win.flush_save),
