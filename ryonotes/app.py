@@ -1923,7 +1923,13 @@ class Window(Adw.ApplicationWindow):
         ok, it = self.preview.get_iter_at_location(bx, by)
         if not ok:
             return
-        if any(t.get_property("name") == "link" for t in it.get_tags()):
+        names = [t.get_property("name") or "" for t in it.get_tags()]
+        ext = next((n[len("extlink:"):] for n in names
+                    if n.startswith("extlink:")), None)
+        if ext:
+            Gtk.UriLauncher.new(ext).launch(self, None, None)
+            return
+        if "link" in names:
             start = it.copy()
             while not start.starts_line() and any(
                     t.get_property("name") == "link" for t in start.get_tags()):

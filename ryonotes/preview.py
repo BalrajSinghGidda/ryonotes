@@ -64,7 +64,20 @@ def _tags(buf: Gtk.TextBuffer, palette: dict):
                 tag.set_property(k.replace("_", "-"), v)
 
 
-def _inline(buf, text, base_dir=None):
+def _extlink_tag(buf, url, palette):
+    """External-link tag: same look as wikilinks, but the tag name carries
+    the URL so the click handler can open it instead of following a note."""
+    name = f"extlink:{url}"
+    tag = buf.get_tag_table().lookup(name)
+    if tag is None:
+        tag = buf.create_tag(name, foreground=palette["primary"],
+                             underline=Pango.Underline.SINGLE)
+    else:
+        tag.set_property("foreground", palette["primary"])
+    return tag
+
+
+def _inline(buf, text, palette, base_dir=None):
     pos = 0
     for m in INLINE.finditer(text):
         if m.start() > pos:
@@ -89,7 +102,13 @@ def _inline(buf, text, base_dir=None):
             buf.insert_with_tags_by_name(buf.get_end_iter(), tok[2:-2], "link")
         elif tok.startswith("["):
             label = tok[1:tok.index("]")]
-            buf.insert_with_tags_by_name(buf.get_end_iter(), label, "link")
+            parts = tok[tok.index("(") + 1:-1].strip().split()
+            url = parts[0].strip("<>") if parts else ""
+            if url.startswith(("http://", "https://", "mailto:")):
+                buf.insert_with_tags(buf.get_end_iter(), label,
+                                     _extlink_tag(buf, url, palette))
+            else:
+                buf.insert_with_tags_by_name(buf.get_end_iter(), label, "link")
         else:
             buf.insert_with_tags_by_name(buf.get_end_iter(), tok[1:-1], "italic")
         pos = m.end()
@@ -119,17 +138,17 @@ def render(buf: Gtk.TextBuffer, markdown: str, palette: dict, base_dir=None):
         m = re.match(r"^(\s*)[-*]\s+(.*)$", line)
         if m:
             buf.insert(buf.get_end_iter(), "  " * (len(m.group(1)) // 2) + "— ")
-            _inline(buf, m.group(2), base_dir)
+            _inline(buf, m.group(2), palette, base_dir)
             buf.insert(buf.get_end_iter(), "\n")
             continue
         m = re.match(r"^\s*\d+[.)]\s+(.*)$", line)
         if m:
             buf.insert(buf.get_end_iter(), "· ")
-            _inline(buf, m.group(1))
+            _inline(buf, m.group(1), palette)
             buf.insert(buf.get_end_iter(), "\n")
             continue
         if re.match(r"^\s*(-{3,}|\*{3,})\s*$", line):
             buf.insert_with_tags_by_name(buf.get_end_iter(), "─" * 32 + "\n", "dim")
             continue
-        _inline(buf, line, base_dir)
+        _inline(buf, line, palette, base_dir)
         buf.insert(buf.get_end_iter(), "\n")
