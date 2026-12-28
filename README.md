@@ -109,11 +109,17 @@ See [PLAN.md](PLAN.md) for the full plan.
 - **Phase 3** — Trilium sync via ETAPI, separate mode, two-way auto-sync ✅
 - **Local polish** — rename, folder view, dynamic graph view ✅
 - **Editor polish** — regrouped top bar, sidebar trash with restore/clear, note tabs, welcome screen, switchable vault folder ✅
-- **Next** — PKGBUILD and AUR packaging
+- **Next** — AUR submission (`PKGBUILD` is in the repo root; MIT licensed)
 
 ## Status
 
 Phases 2 and 3 are done and pushed: local vault with wikilinks, tags, daily notes and quick-capture; Trilium mode with two-way sync; folder view, tabs, welcome screen, switchable vault, and a 60fps graph on both sides. Built on Ryoku in one very long day, because answers were needed more than sleep.
+
+## Packaging
+
+```bash
+makepkg -si
+```
 
 ## License
 
