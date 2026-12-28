@@ -114,3 +114,7 @@ See [PLAN.md](PLAN.md) for the full plan.
 ## Status
 
 Phases 2 and 3 are done and pushed: local vault with wikilinks, tags, daily notes and quick-capture; Trilium mode with two-way sync; folder view, tabs, welcome screen, switchable vault, and a 60fps graph on both sides. Built on Ryoku in one very long day, because answers were needed more than sleep.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Copyright © 2026 Balraj Singh Gidda.
