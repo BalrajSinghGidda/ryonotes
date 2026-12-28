@@ -51,7 +51,7 @@ The palette is the desktop's own, so every pane follows the wallpaper scheme —
 - **Welcome screen** — big 力, quick actions, and recent notes when no tab is open
 - **Image paste** — Ctrl+V an image (or drag one in) and it lands in `assets/` with the markdown reference inserted; preview renders it inline
 - **Vim keys** — modal editing (Esc for normal mode): motions `hjkl w b e 0 ^ $ gg G`, operators `d y c` with counts, `dd yy p x u`, visual `v`/`V`, `:w` / `:q`, `/` to search; mode shown in the footer, toggle with Ctrl+Alt+V or by clicking the mode label
-- **Tabs** — open multiple notes at once; tabs, cursor, and scroll position are remembered across restarts
+- **Tabs** — open multiple notes at once; open tabs and the active tab are remembered across restarts
 - **Safe delete** — trashed notes go to `.trash/` inside the vault, visible in the sidebar with restore and clear-trash
 
 ## Graph view
@@ -65,7 +65,7 @@ The palette is the desktop's own, so every pane follows the wallpaper scheme —
 - **Separate mode, separate world** — LOCAL | TRILIUM toggle; Trilium notes never mix into the local tree, Recent, or search
 - Connects to a local TriliumNext server over ETAPI (token kept in the system keyring)
 - Browse the full Trilium tree; a note can be both note and folder, and new notes/folders are created as children of the selected note
-- **Two-way sync, newest change wins** — auto-push shortly after autosave, auto-pull on a poll that refreshes the open note, conflict popup when both sides changed, internal links converted to `[[wikilinks]]`
+- **Two-way sync, baseline-hash based** — auto-push shortly after autosave, auto-pull on a poll that refreshes the open note; if both sides changed since the last sync, the Trilium version is kept and your local version is saved as a conflict copy, internal links converted to `[[wikilinks]]`
 
 ## The shell remembers
 
@@ -91,7 +91,7 @@ Collapsible sidebar, collapsible sidebar sections, open tabs, and tree traversal
 
 ## Running it
 
-Requirements: Python 3, GTK4, libadwaita, and PyGObject — all standard on the Ryoku desktop. Trilium mode additionally needs a TriliumNext server (localhost works fine) and an ETAPI token.
+Requirements: Python 3, GTK4, libadwaita, PyGObject, and libsecret (Trilium token storage) — all standard on the Ryoku desktop. Trilium mode additionally needs a TriliumNext server (localhost works fine) and an ETAPI token.
 
 ```bash
 git clone https://github.com/BalrajSinghGidda/ryonotes.git
